@@ -1,5 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, Copy, Search, TrendingUp, Trophy } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  Copy,
+  Layers,
+  Search,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
 import type { WeightUnit } from '../types';
 import { useApp } from '../store/AppContext';
 import {
@@ -10,11 +18,15 @@ import {
 } from '../store/selectors';
 import {
   buildAiSummaryMarkdown,
+  computeBudoRecoveryTimeline,
   computeExerciseMetrics,
+  computeMesocycleStats,
   computeMuscleVolume,
   computePRMap,
   computeWeeklySummary,
   convertWeight,
+  MUSCLE_WEEKLY_TARGETS,
+  type BudoRecoveryPoint,
 } from '../store/analytics';
 import { rpeBadgeClass } from '../components/RpePicker';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
@@ -34,6 +46,14 @@ export const ProgressView: React.FC = () => {
   const weeklySummary = useMemo(
     () => computeWeeklySummary(sessions, program),
     [sessions, program]
+  );
+  const mesocycleStats = useMemo(
+    () => computeMesocycleStats(sessions, program),
+    [sessions, program]
+  );
+  const budoTimeline = useMemo(
+    () => computeBudoRecoveryTimeline(sessions, 45),
+    [sessions]
   );
 
   const muscleVolume = useMemo(
@@ -313,7 +333,16 @@ export const ProgressView: React.FC = () => {
         {muscleVolume.length > 0 ? (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
             {muscleVolume.map((item) => {
+              const [minTarget, maxTarget] = MUSCLE_WEEKLY_TARGETS[item.group];
               const pct = Math.max(8, Math.round((item.sets / maxMuscleSets) * 100));
+              const zoneBadge =
+                volumeWindow === 7
+                  ? item.sets < minTarget
+                    ? { label: 'Bajo', cls: 'bg-amber-50 text-amber-800' }
+                    : item.sets <= maxTarget
+                    ? { label: 'Óptimo', cls: 'bg-emerald-50 text-emerald-700' }
+                    : { label: 'Alto', cls: 'bg-indigo-50 text-indigo-700' }
+                  : null;
               return (
                 <div
                   key={item.group}
@@ -325,13 +354,23 @@ export const ProgressView: React.FC = () => {
                     className="h-8 w-8 shrink-0 object-contain"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <div className="flex items-baseline justify-between gap-1.5 text-xs">
                       <span className="truncate font-semibold text-slate-800">
                         {item.label}
                       </span>
-                      <span className="tabular-nums shrink-0 font-bold text-indigo-700">
-                        {item.sets} s
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {zoneBadge && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${zoneBadge.cls}`}
+                          >
+                            {zoneBadge.label}
+                          </span>
+                        )}
+                        <span className="tabular-nums font-bold text-indigo-700">
+                          {item.sets}
+                          {volumeWindow === 7 ? `/${minTarget}–${maxTarget}` : ' s'}
+                        </span>
+                      </div>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                       <div
@@ -350,6 +389,88 @@ export const ProgressView: React.FC = () => {
           </p>
         )}
       </section>
+
+      {/* Mesocycle comparison + Budo / Foot pain timeline */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {mesocycleStats.length > 0 && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="mb-2.5 flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Comparativa del mesociclo
+              </h2>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {mesocycleStats.map((w) => (
+                <div
+                  key={w.weekNumber}
+                  className={`rounded-xl border p-2.5 ${
+                    w.isDeload
+                      ? 'border-slate-200 bg-slate-50/80'
+                      : 'border-slate-100 bg-slate-50/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-slate-900">
+                      S{w.weekNumber}
+                      {w.isDeload ? ' DL' : ''}
+                    </span>
+                    <span className="tabular-nums text-[11px] font-semibold text-indigo-700">
+                      {w.sessionsCount}/{w.targetDays}
+                    </span>
+                  </div>
+                  <p className="tabular-nums mt-1 text-[11px] text-slate-600">
+                    {w.effectiveSets} series
+                  </p>
+                  <div className="mt-0.5 flex items-center justify-between text-[11px]">
+                    <span className="tabular-nums text-slate-500">
+                      {w.avgRpe !== null ? `@${w.avgRpe}` : '—'}
+                    </span>
+                    {w.prCount > 0 && (
+                      <span className="tabular-nums font-bold text-amber-700">
+                        {w.prCount} PR
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-teal-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Budo y Dolor de pies (45 días)
+              </h2>
+            </div>
+            <span className="flex items-center gap-1 text-[10px] font-semibold text-teal-700">
+              <span className="h-2 w-2 rounded-full bg-teal-500" />
+              Kendo
+            </span>
+          </div>
+          {budoTimeline.some((p) => p.footPain !== undefined) ? (
+            <BudoFootPainChart points={budoTimeline} />
+          ) : budoTimeline.length > 0 ? (
+            <div className="space-y-1.5 text-xs text-slate-600">
+              <p>
+                {budoTimeline.length}{' '}
+                {budoTimeline.length === 1 ? 'día de Kendo' : 'días de Kendo'} registrados en los últimos 45 días.
+              </p>
+              <p className="text-[11px] text-slate-400">
+                Anota tu dolor de pies (0–10) al guardar una sesión para ver su evolución respecto a las clases de Kendo.
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs leading-relaxed text-slate-500">
+              Registra sesiones de <strong>Kendo</strong> o anota tu{' '}
+              <strong>dolor de pies (0–10)</strong> en el editor para seguir la evolución de la fascitis plantar aquí.
+            </p>
+          )}
+        </section>
+      </div>
 
       {/* Responsive 2-col layout on desktop */}
       <div className="space-y-4 md:grid md:grid-cols-[280px_1fr] md:items-start md:gap-5 md:space-y-0">
@@ -677,5 +798,117 @@ const SimpleProgressChart: React.FC<{
         ))}
       </svg>
     </div>
+  );
+};
+
+const BudoFootPainChart: React.FC<{ points: BudoRecoveryPoint[] }> = ({
+  points,
+}) => {
+  const width = 340;
+  const height = 115;
+  const padX = 24;
+  const padY = 18;
+  const painPoints = points
+    .map((p, idx) => ({ ...p, idx }))
+    .filter((p): p is BudoRecoveryPoint & { footPain: number; idx: number } =>
+      p.footPain !== undefined
+    );
+
+  const xForIndex = (idx: number) =>
+    points.length <= 1
+      ? width / 2
+      : padX + (idx / (points.length - 1)) * (width - padX * 2);
+  const yForPain = (val: number) =>
+    height - padY - (val / 10) * (height - padY * 2);
+
+  const polyline = painPoints
+    .map((p) => `${xForIndex(p.idx)},${yForPain(p.footPain)}`)
+    .join(' ');
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full overflow-visible">
+      {[0, 3, 5, 10].map((tick) => {
+        const y = yForPain(tick);
+        return (
+          <g key={tick}>
+            <line
+              x1={padX}
+              y1={y}
+              x2={width - padX}
+              y2={y}
+              stroke={tick === 3 || tick === 5 ? '#fde68a' : '#e2e8f0'}
+              strokeDasharray={tick === 3 || tick === 5 ? '3 3' : undefined}
+              strokeWidth="1"
+            />
+            <text
+              x={padX - 6}
+              y={y + 3}
+              textAnchor="end"
+              fontSize="8.5"
+              fill="#94a3b8"
+            >
+              {tick}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Kendo day markers on bottom axis */}
+      {points.map((p, idx) =>
+        p.hasKendo ? (
+          <circle
+            key={`k-${p.date}`}
+            cx={xForIndex(idx)}
+            cy={height - 6}
+            r="3"
+            fill="#0d9488"
+          />
+        ) : null
+      )}
+
+      {painPoints.length >= 2 && (
+        <polyline
+          fill="none"
+          stroke="#64748b"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={polyline}
+        />
+      )}
+
+      {painPoints.map((p) => {
+        const x = xForIndex(p.idx);
+        const y = yForPain(p.footPain);
+        const color =
+          p.footPain <= 2
+            ? '#059669'
+            : p.footPain <= 4
+            ? '#d97706'
+            : '#e11d48';
+        return (
+          <g key={`pt-${p.date}`}>
+            <circle
+              cx={x}
+              cy={y}
+              r="4.2"
+              fill={color}
+              stroke="#ffffff"
+              strokeWidth="1.4"
+            />
+            <text
+              x={x}
+              y={y - 7}
+              textAnchor="middle"
+              fontSize="8.5"
+              fontWeight="700"
+              fill={color}
+            >
+              {p.footPain}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
   );
 };

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CalendarDays,
   Dumbbell,
   History,
+  RefreshCw,
   SlidersHorizontal,
   TrendingUp,
 } from 'lucide-react';
@@ -14,6 +15,10 @@ import { HistoryView } from './views/HistoryView';
 import { ProgressView } from './views/ProgressView';
 import { ProgramAndSettingsView } from './views/ProgramAndSettingsView';
 import { SyncBadge } from './components/SyncBadge';
+import { WorkoutSummaryModal } from './components/WorkoutSummaryModal';
+import { buildAiSummaryMarkdown } from './store/analytics';
+import { copyTextToClipboard } from './utils/clipboard';
+import { applyPwaUpdate, subscribePwaUpdate } from './utils/pwaUpdate';
 
 type MainTab = 'today' | 'history' | 'progress' | 'settings';
 
@@ -25,7 +30,15 @@ const NAV_ITEMS: [MainTab, string, string, React.ComponentType<{ className?: str
 ];
 
 const AppShell: React.FC = () => {
-  const { ready, draftSession, setDraftSession, toast } = useApp();
+  const {
+    ready,
+    sessions,
+    program,
+    draftSession,
+    setDraftSession,
+    toast,
+    showToast,
+  } = useApp();
   const [tab, setTab] = useState<MainTab>('today');
   const [settingsSubTab, setSettingsSubTab] = useState<'program' | 'exercises' | 'sync'>(
     'program'
@@ -34,6 +47,11 @@ const AppShell: React.FC = () => {
     session: WorkoutSession;
     isEditingExisting: boolean;
   } | null>(null);
+  const [savedSummarySession, setSavedSummarySession] =
+    useState<WorkoutSession | null>(null);
+  const [needRefresh, setNeedRefresh] = useState(false);
+
+  useEffect(() => subscribePwaUpdate(setNeedRefresh), []);
 
   if (!ready) {
     return (
@@ -98,14 +116,34 @@ const AppShell: React.FC = () => {
       {/* Main Content */}
       <div className="md:pl-64">
         <main className="mx-auto max-w-lg px-3.5 pt-3 md:max-w-5xl md:px-8 md:pt-6">
+          {needRefresh && (
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs">
+              <span className="font-semibold text-indigo-900">
+                Nueva versión de la app lista
+              </span>
+              <button
+                type="button"
+                onClick={applyPwaUpdate}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Actualizar
+              </button>
+            </div>
+          )}
+
           {editorState ? (
             <WorkoutEditor
               key={editorState.session.id}
               initialSession={editorState.session}
               isEditingExisting={editorState.isEditingExisting}
               onCancel={() => setEditorState(null)}
-              onSaved={() => {
+              onSaved={(saved) => {
+                const wasEditing = editorState.isEditingExisting;
                 setEditorState(null);
+                if (!wasEditing) {
+                  setSavedSummarySession(saved);
+                }
                 setTab('history');
               }}
             />
@@ -172,6 +210,25 @@ const AppShell: React.FC = () => {
             })}
           </div>
         </nav>
+      )}
+
+      {/* Post-workout summary modal */}
+      {savedSummarySession && (
+        <WorkoutSummaryModal
+          session={savedSummarySession}
+          allSessions={sessions}
+          program={program}
+          onCopyAiSummary={async () => {
+            const md = buildAiSummaryMarkdown(sessions, program);
+            const ok = await copyTextToClipboard(md);
+            showToast(
+              ok
+                ? 'Resumen copiado para pegar en tu IA'
+                : 'No se pudo copiar al portapapeles'
+            );
+          }}
+          onClose={() => setSavedSummarySession(null)}
+        />
       )}
 
       {/* Toast */}

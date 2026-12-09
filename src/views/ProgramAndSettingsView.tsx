@@ -9,6 +9,7 @@ import {
   EyeOff,
   Pin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -38,6 +39,8 @@ import {
   normalizeSearch,
 } from '../utils/exerciseVisuals';
 import { splitUserAndCatalogExercises } from '../data/exerciseCatalog';
+import { APP_VERSION } from '../version';
+import { checkForPwaUpdate } from '../utils/pwaUpdate';
 
 type SubTab = 'program' | 'exercises' | 'sync';
 
@@ -966,6 +969,32 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
                 Restaurar datos iniciales de Liftosaur
               </button>
             )}
+          </section>
+
+          <section className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                Entrenos · Fuerza y Budo
+              </p>
+              <p className="text-[11px] text-slate-500">Versión v{APP_VERSION}</p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const status = await checkForPwaUpdate();
+                if (status === 'update-ready') {
+                  showToast('Nueva versión lista: pulsa Actualizar arriba');
+                } else if (status === 'up-to-date') {
+                  showToast(`Ya tienes la última versión (v${APP_VERSION})`);
+                } else {
+                  showToast('Actualización disponible en la PWA instalada');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Buscar actualización
+            </button>
           </section>
         </div>
       )}

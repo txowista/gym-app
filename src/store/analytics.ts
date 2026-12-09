@@ -1,4 +1,5 @@
 import type {
+  EquipmentType,
   Exercise,
   LoggedExercise,
   LoggedSet,
@@ -16,7 +17,38 @@ import {
   sortSessionsDesc,
   suggestNextWorkout,
 } from './selectors';
-import { getMuscleGroupLabel, inferMuscleGroup } from '../utils/exerciseVisuals';
+import {
+  getMuscleGroupLabel,
+  inferEquipment,
+  inferMuscleGroup,
+} from '../utils/exerciseVisuals';
+
+export const MUSCLE_WEEKLY_TARGETS: Record<MuscleGroup, [number, number]> = {
+  chest: [8, 16],
+  back: [10, 18],
+  shoulders: [8, 16],
+  quadriceps: [8, 16],
+  hamstrings: [6, 14],
+  glutes: [6, 14],
+  biceps: [6, 12],
+  triceps: [6, 12],
+  abs: [6, 14],
+  calves: [6, 12],
+  forearms: [2, 8],
+};
+
+export function getWeightIncrement(
+  equipment: EquipmentType,
+  unit: WeightUnit
+): number {
+  if (equipment === 'bodyweight' || equipment === 'suspension' || equipment === 'band') {
+    return 0;
+  }
+  if (equipment === 'dumbbell' || equipment === 'kettlebell') {
+    return unit === 'lb' ? 5 : 2;
+  }
+  return unit === 'lb' ? 5 : 2.5;
+}
 
 export const LB_TO_KG = 0.45359237;
 
@@ -171,20 +203,82 @@ export function computePRMap(sessions: WorkoutSession[]): {
 export interface ProgressionSuggestion {
   tone: 'emerald' | 'indigo' | 'amber' | 'slate';
   text: string;
+  recommendedTarget?: string;
+}
+
+const LOWER_BODY_GROUPS = new Set<MuscleGroup>([
+  'quadriceps',
+  'hamstrings',
+  'glutes',
+  'calves',
+]);
+
+function roundToStep(val: number, step: number): number {
+  if (step <= 0) return Math.round(val);
+  return Math.round(val / step) * step;
+}
+
+function parseRepRange(raw?: string): { minReps: number | null; maxReps: number | null } {
+  if (!raw) return { minReps: null, maxReps: null };
+  const rangeMatch = raw.match(/(\d+)\s*[-–]\s*(\d+)/);
+  if (rangeMatch) {
+    const minR = Number(rangeMatch[1]);
+    const maxR = Number(rangeMatch[2]);
+    return { minReps: minR, maxReps: Math.max(minR, maxR) };
+  }
+  const singleMatch = raw.match(/(\d+)/);
+  if (singleMatch) {
+    const r = Number(singleMatch[1]);
+    return { minReps: r, maxReps: r };
+  }
+  return { minReps: null, maxReps: null };
+}
+
+export interface ProgressionOptions {
+  isDeload?: boolean;
+  exercise?: Exercise;
+  latestFootPain?: number | null;
 }
 
 export function getProgressionSuggestion(
   slot: ProgramSlot,
   lastPerf: LastPerformance | null,
-  isDeload?: boolean
+  options?: ProgressionOptions
 ): ProgressionSuggestion | null {
+  const isDeload = options?.isDeload ?? false;
+  const workSets = lastPerf
+    ? lastPerf.exercise.sets.filter((s) => !s.warmup)
+    : [];
+  const baseSets = lastPerf
+    ? workSets.length > 0
+      ? workSets
+      : lastPerf.exercise.sets
+    : [];
+  const lastWeight =
+    baseSets.length > 0 ? Math.max(...baseSets.map((s) => s.weight)) : 0;
+  const unit: WeightUnit = lastPerf?.exercise.unit ?? slot.targetUnit ?? 'kg';
+
   if (isDeload) {
+    const deloadWeight =
+      lastWeight > 0
+        ? roundToStep(lastWeight * 0.85, unit === 'lb' ? 5 : 2.5)
+        : 0;
     return {
       tone: 'slate',
       text: 'Descarga: prioriza técnica y esfuerzo suave (~RPE 6–7)',
+      recommendedTarget:
+        deloadWeight > 0 ? `~${deloadWeight} ${unit} (RPE 6–7)` : undefined,
     };
   }
   if (!lastPerf) return null;
+
+  const exForMeta = options?.exercise ?? {
+    id: lastPerf.exercise.exerciseId,
+    name: lastPerf.exercise.exerciseName,
+  };
+  const muscle = inferMuscleGroup(exForMeta);
+  const equipment = inferEquipment(exForMeta);
+  const inc = getWeightIncrement(equipment, unit);
 
   const metrics = computeExerciseMetrics(lastPerf.exercise);
   const targetRpeRaw = slot.targetRpe?.replace('+', '').trim();
@@ -196,16 +290,72 @@ export function getProgressionSuggestion(
   const isTimeSlot =
     lastPerf.exercise.trackingType === 'time' ||
     Boolean(slot.targetReps && /s/.test(slot.targetReps));
-  let targetReps: number | null = null;
-  if (!isTimeSlot && slot.targetReps) {
-    const m = slot.targetReps.match(/(\d+)/);
-    if (m) targetReps = Number(m[1]);
+
+  if (
+    options?.latestFootPain !== undefined &&
+    options.latestFootPain !== null &&
+    options.latestFootPain >= 4 &&
+    LOWER_BODY_GROUPS.has(muscle)
+  ) {
+    const softWeight =
+      lastWeight > 0
+        ? roundToStep(lastWeight * 0.9, unit === 'lb' ? 5 : 2.5)
+        : 0;
+    return {
+      tone: 'amber',
+      text: `Dolor de pies reciente (${options.latestFootPain}/10): mantén o suaviza carga en tren inferior y prioriza técnica`,
+      recommendedTarget:
+        softWeight > 0 ? `${softWeight}–${lastWeight} ${unit}` : undefined,
+    };
   }
 
-  const workSets = lastPerf.exercise.sets.filter((s) => !s.warmup);
-  const baseSets = workSets.length > 0 ? workSets : lastPerf.exercise.sets;
+  if (isTimeSlot) {
+    const avgSec =
+      baseSets.length > 0
+        ? Math.round(
+            baseSets.reduce((acc, s) => {
+              const sec = lastPerf.exercise.unilateral
+                ? ((s.secondsLeft ?? s.seconds ?? 0) +
+                    (s.secondsRight ?? s.seconds ?? 0)) /
+                  2
+                : s.seconds ?? 0;
+              return acc + sec;
+            }, 0) / baseSets.length
+          )
+        : 0;
+    if (avgSec <= 0) return null;
+
+    if (
+      metrics.avgRpe !== null &&
+      targetRpe !== null &&
+      metrics.avgRpe <= targetRpe - 0.5
+    ) {
+      return {
+        tone: 'emerald',
+        text: `Margen (@${metrics.avgRpe}): prueba añadir +5s manteniendo postura`,
+        recommendedTarget: `${avgSec + 5}s`,
+      };
+    }
+    if (
+      metrics.avgRpe !== null &&
+      (metrics.avgRpe >= 9 || (targetRpe !== null && metrics.avgRpe >= targetRpe + 1))
+    ) {
+      return {
+        tone: 'amber',
+        text: `Última vez exigente (@${metrics.avgRpe}): consolida la duración actual`,
+        recommendedTarget: `${avgSec}s`,
+      };
+    }
+    return {
+      tone: 'indigo',
+      text: 'Consolida tiempo y estabilidad antes de ampliar duración',
+      recommendedTarget: `${avgSec}s`,
+    };
+  }
+
+  const { minReps, maxReps } = parseRepRange(slot.targetReps);
   const achievedRepsAvg =
-    baseSets.length > 0 && !isTimeSlot
+    baseSets.length > 0
       ? baseSets.reduce((acc, s) => {
           const r = lastPerf.exercise.unilateral
             ? ((s.repsLeft ?? 0) + (s.repsRight ?? 0)) / 2
@@ -214,44 +364,84 @@ export function getProgressionSuggestion(
         }, 0) / baseSets.length
       : null;
 
+  const roundedReps = achievedRepsAvg !== null ? Math.round(achievedRepsAvg) : null;
+
+  const formatTarget = (w: number, reps: number | null) => {
+    if (w > 0 && reps !== null) return `${w} ${unit} × ${reps}`;
+    if (reps !== null) return `${reps} reps`;
+    if (w > 0) return `${w} ${unit}`;
+    return undefined;
+  };
+
   if (metrics.avgRpe !== null && targetRpe !== null) {
     if (
       metrics.avgRpe <= targetRpe - 0.5 &&
-      (targetReps === null || achievedRepsAvg === null || achievedRepsAvg >= targetReps)
+      (minReps === null || achievedRepsAvg === null || achievedRepsAvg >= minReps)
     ) {
+      const canBumpWeight =
+        lastWeight > 0 &&
+        inc > 0 &&
+        maxReps !== null &&
+        achievedRepsAvg !== null &&
+        achievedRepsAvg >= maxReps;
+      const recommendedTarget = canBumpWeight
+        ? formatTarget(lastWeight + inc, minReps ?? maxReps)
+        : formatTarget(lastWeight, roundedReps !== null ? roundedReps + 1 : null);
       return {
         tone: 'emerald',
-        text: `Margen (@${metrics.avgRpe}): prueba +1–2 reps o subir un poco el peso`,
+        text: canBumpWeight
+          ? `Margen (@${metrics.avgRpe}): toca subir peso (+${inc} ${unit})`
+          : `Margen (@${metrics.avgRpe}): prueba +1 rep o subir carga`,
+        recommendedTarget,
       };
     }
     if (metrics.avgRpe >= 9 || metrics.avgRpe >= targetRpe + 1) {
       return {
         tone: 'amber',
         text: `Última vez exigente (@${metrics.avgRpe}): consolida el peso actual y técnica`,
+        recommendedTarget: formatTarget(lastWeight, roundedReps),
       };
     }
-    if (targetReps !== null && achievedRepsAvg !== null && achievedRepsAvg < targetReps) {
+    if (minReps !== null && achievedRepsAvg !== null && achievedRepsAvg < minReps) {
       return {
         tone: 'indigo',
-        text: `Mantén carga actual e intenta completar ${targetReps} reps por serie`,
+        text: `Mantén carga actual e intenta completar ${minReps} reps por serie`,
+        recommendedTarget: formatTarget(lastWeight, minReps),
       };
     }
+    const nextRep =
+      roundedReps !== null && (maxReps === null || roundedReps < maxReps)
+        ? roundedReps + 1
+        : roundedReps;
     return {
       tone: 'indigo',
       text: `En objetivo (@${metrics.avgRpe}): mantén carga e intenta consolidar o +1 rep`,
+      recommendedTarget: formatTarget(lastWeight, nextRep),
     };
   }
 
-  if (targetReps !== null && achievedRepsAvg !== null) {
-    if (achievedRepsAvg >= targetReps) {
+  if (minReps !== null && achievedRepsAvg !== null) {
+    if (achievedRepsAvg >= minReps) {
+      const canBumpWeight =
+        lastWeight > 0 &&
+        inc > 0 &&
+        maxReps !== null &&
+        achievedRepsAvg >= maxReps;
+      const recommendedTarget = canBumpWeight
+        ? formatTarget(lastWeight + inc, minReps ?? maxReps)
+        : formatTarget(lastWeight, roundedReps !== null ? roundedReps + 1 : null);
       return {
         tone: 'emerald',
-        text: 'Objetivo cumplido la última vez: puedes probar +1 rep o subir carga',
+        text: canBumpWeight
+          ? `Objetivo cumplido: prueba subir +${inc} ${unit}`
+          : 'Objetivo cumplido la última vez: prueba +1 rep o subir carga',
+        recommendedTarget,
       };
     }
     return {
       tone: 'indigo',
-      text: `Mantén peso actual hasta completar ${targetReps} reps por serie`,
+      text: `Mantén peso actual hasta completar ${minReps} reps por serie`,
+      recommendedTarget: formatTarget(lastWeight, minReps),
     };
   }
 
@@ -456,4 +646,193 @@ export function buildAiSummaryMarkdown(
   }
 
   return lines.join('\n').trim();
+}
+
+export interface SessionSummary {
+  durationMinutes: number;
+  exerciseCount: number;
+  effectiveSets: number;
+  totalTonnageKg: number;
+  avgRpe: number | null;
+  prsAchieved: {
+    exerciseId: string;
+    exerciseName: string;
+    summary: string;
+  }[];
+}
+
+export function computeSessionSummary(
+  session: WorkoutSession,
+  allSessions: WorkoutSession[]
+): SessionSummary {
+  const withSession = allSessions.some((s) => s.id === session.id)
+    ? allSessions
+    : [session, ...allSessions];
+  const { prKeys } = computePRMap(withSession);
+
+  let effectiveSets = 0;
+  let totalTonnageKg = 0;
+  const prsAchieved: SessionSummary['prsAchieved'] = [];
+
+  for (const ex of session.exercises) {
+    const workSets = ex.sets.filter((s) => !s.warmup);
+    const setsToCount = workSets.length > 0 ? workSets : ex.sets;
+    effectiveSets += setsToCount.length;
+
+    if (ex.trackingType !== 'time') {
+      for (const s of setsToCount) {
+        if (s.weight <= 0) continue;
+        const wKg = convertWeight(s.weight, ex.unit, 'kg');
+        const repsSum = ex.unilateral
+          ? (s.repsLeft ?? 0) + (s.repsRight ?? 0)
+          : s.reps ?? 0;
+        totalTonnageKg += wKg * repsSum;
+      }
+    }
+
+    if (prKeys.has(`${session.id}::${ex.exerciseId}`)) {
+      prsAchieved.push({
+        exerciseId: ex.exerciseId,
+        exerciseName: ex.exerciseName,
+        summary: formatSetsCompact(ex),
+      });
+    }
+  }
+
+  return {
+    durationMinutes:
+      session.durationSeconds && session.durationSeconds > 0
+        ? Math.round(session.durationSeconds / 60)
+        : 0,
+    exerciseCount: session.exercises.length,
+    effectiveSets,
+    totalTonnageKg: Math.round(totalTonnageKg),
+    avgRpe: computeSessionAvgRpe(session),
+    prsAchieved,
+  };
+}
+
+export interface MesocycleWeekStat {
+  weekNumber: number;
+  name: string;
+  isDeload: boolean;
+  sessionsCount: number;
+  targetDays: number;
+  effectiveSets: number;
+  avgRpe: number | null;
+  totalMinutes: number;
+  prCount: number;
+}
+
+export function computeMesocycleStats(
+  sessions: WorkoutSession[],
+  program: Program | null
+): MesocycleWeekStat[] {
+  if (!program || program.weeks.length === 0) return [];
+
+  const today = getTodayLocalDate();
+  const [y, m, d] = today.split('-').map(Number);
+  const cutoff = new Date(y, m - 1, d - 45);
+  const cutoffStr = toLocalYmd(cutoff);
+
+  const recentGym = sessions.filter(
+    (s) =>
+      s.sessionType !== 'kendo' &&
+      s.weekNumber !== undefined &&
+      s.date >= cutoffStr
+  );
+  const pool =
+    recentGym.length > 0
+      ? recentGym
+      : sessions.filter(
+          (s) => s.sessionType !== 'kendo' && s.weekNumber !== undefined
+        );
+
+  const { prCountBySession } = computePRMap(sessions);
+
+  return program.weeks.map((week) => {
+    const matching = pool.filter((s) => s.weekNumber === week.weekNumber);
+    let effectiveSets = 0;
+    let totalMinutes = 0;
+    let prCount = 0;
+    const rpes: number[] = [];
+
+    for (const ses of matching) {
+      totalMinutes += Math.round((ses.durationSeconds ?? 0) / 60);
+      prCount += prCountBySession[ses.id] ?? 0;
+      const rpe = computeSessionAvgRpe(ses);
+      if (rpe !== null) rpes.push(rpe);
+      for (const ex of ses.exercises) {
+        effectiveSets += ex.sets.filter((s) => !s.warmup).length;
+      }
+    }
+
+    const avgRpe =
+      rpes.length > 0
+        ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10
+        : null;
+
+    return {
+      weekNumber: week.weekNumber,
+      name: week.name,
+      isDeload: Boolean(week.isDeload),
+      sessionsCount: matching.length,
+      targetDays: week.days.length,
+      effectiveSets,
+      avgRpe,
+      totalMinutes,
+      prCount,
+    };
+  });
+}
+
+export interface BudoRecoveryPoint {
+  date: string;
+  footPain?: number;
+  hasKendo: boolean;
+  dayName: string;
+}
+
+export function computeBudoRecoveryTimeline(
+  sessions: WorkoutSession[],
+  daysWindow = 45
+): BudoRecoveryPoint[] {
+  if (sessions.length === 0) return [];
+  const today = getTodayLocalDate();
+  const [y, m, d] = today.split('-').map(Number);
+  const cutoff = toLocalYmd(new Date(y, m - 1, d - (daysWindow - 1)));
+
+  const chrono = [...sessions]
+    .filter((s) => s.date >= cutoff)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const byDate = new Map<string, BudoRecoveryPoint>();
+  for (const s of chrono) {
+    const hasKendo = s.sessionType === 'kendo' || s.kendoContext === 'today';
+    if (s.footPain === undefined && !hasKendo) continue;
+
+    const prev = byDate.get(s.date);
+    if (!prev) {
+      byDate.set(s.date, {
+        date: s.date,
+        footPain: s.footPain,
+        hasKendo,
+        dayName: s.dayName,
+      });
+    } else {
+      byDate.set(s.date, {
+        date: s.date,
+        footPain:
+          s.footPain !== undefined
+            ? prev.footPain !== undefined
+              ? Math.max(prev.footPain, s.footPain)
+              : s.footPain
+            : prev.footPain,
+        hasKendo: prev.hasKendo || hasKendo,
+        dayName: prev.dayName,
+      });
+    }
+  }
+
+  return Array.from(byDate.values());
 }

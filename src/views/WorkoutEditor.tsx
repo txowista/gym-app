@@ -9,6 +9,7 @@ import {
   Equal,
   Pin,
   Plus,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -54,12 +55,13 @@ import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
 import { ExerciseDetailModal } from '../components/ExerciseDetailModal';
 import { ExerciseThumbnailStrip } from '../components/ExerciseThumbnailStrip';
 import { NumericInput } from '../components/NumericInput';
+import { WorkoutTimerBar, type TimerTrigger } from '../components/WorkoutTimerBar';
 
 interface WorkoutEditorProps {
   initialSession: WorkoutSession;
   isEditingExisting: boolean;
   onCancel: () => void;
-  onSaved: () => void;
+  onSaved: (savedSession: WorkoutSession) => void;
 }
 
 export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
@@ -91,6 +93,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   const [activeExId, setActiveExId] = useState<string | undefined>(
     () => initialSession.exercises[0]?.id
   );
+  const [timerTrigger, setTimerTrigger] = useState<TimerTrigger | null>(null);
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const slotById = useMemo(() => {
@@ -360,7 +363,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
         setDraftSession(null);
       }
       showToast('Entrenamiento guardado');
-      onSaved();
+      onSaved(session);
     } finally {
       setSaving(false);
     }
@@ -656,6 +659,9 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
         </div>
       </div>
 
+      {/* Discrete rest / isometric timer bar */}
+      <WorkoutTimerBar externalTrigger={timerTrigger} />
+
       {/* Sticky horizontal thumbnail strip */}
       {session.exercises.length > 0 && (
         <div className="sticky top-2 z-20 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 shadow-xs backdrop-blur-sm">
@@ -851,7 +857,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
               )}
 
               {/* Last time note & quick fill actions */}
-              {(lastPerf || ex.sets.filter((s) => !s.warmup).length > 1) && (
+              {(lastPerf || isTime || ex.sets.filter((s) => !s.warmup).length > 1) && (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
                   <div className="min-w-0 flex-1">
                     {lastPerf ? (
@@ -869,7 +875,40 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                       <span className="text-slate-400">Acciones rápidas</span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                    {isTime && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstWork =
+                            ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
+                          const sec = ex.unilateral
+                            ? firstWork?.secondsLeft ??
+                              firstWork?.seconds ??
+                              30
+                            : firstWork?.seconds ?? 30;
+                          setTimerTrigger({
+                            seconds: sec > 0 ? sec : 30,
+                            label: ex.exerciseName,
+                            token: Date.now(),
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                      >
+                        <Timer className="h-3 w-3" />
+                        Crono{' '}
+                        {(() => {
+                          const firstWork =
+                            ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
+                          const sec = ex.unilateral
+                            ? firstWork?.secondsLeft ??
+                              firstWork?.seconds ??
+                              30
+                            : firstWork?.seconds ?? 30;
+                          return `${sec > 0 ? sec : 30}s`;
+                        })()}
+                      </button>
+                    )}
                     {lastPerf && (
                       <button
                         type="button"

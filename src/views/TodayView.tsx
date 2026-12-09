@@ -302,11 +302,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
         {/* Smart RPE progression suggestion */}
         {(() => {
-          const suggestion = getProgressionSuggestion(
-            slot,
-            lastPerf,
-            currentWeek.isDeload
-          );
+          const suggestion = getProgressionSuggestion(slot, lastPerf, {
+            isDeload: currentWeek.isDeload,
+            exercise: exDef,
+            latestFootPain: weeklySummary.latestFootPain?.value ?? null,
+          });
           if (!suggestion) return null;
           const toneMap = {
             emerald: 'border-emerald-200 bg-emerald-50/75 text-emerald-900',
@@ -316,10 +316,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
           };
           return (
             <div
-              className={`mt-2 flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium ${toneMap[suggestion.tone]}`}
+              className={`mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium ${toneMap[suggestion.tone]}`}
             >
-              <TrendingUp className="h-3.5 w-3.5 shrink-0 opacity-80" />
-              <span>{suggestion.text}</span>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <TrendingUp className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                <span>{suggestion.text}</span>
+              </div>
+              {suggestion.recommendedTarget && (
+                <span className="tabular-nums shrink-0 rounded-lg bg-white/85 px-2 py-0.5 text-[11px] font-bold text-slate-800 shadow-2xs">
+                  Hoy: {suggestion.recommendedTarget}
+                </span>
+              )}
             </div>
           );
         })()}
