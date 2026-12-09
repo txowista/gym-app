@@ -13,6 +13,7 @@ const KEYS = {
   SYNC_CONFIG: 'gym_app_v1_sync_config',
   DRAFT_SESSION: 'gym_app_v1_draft_session',
   SEEDED: 'gym_app_v1_seeded',
+  PENDING_SYNC: 'gym_app_v1_pending_sync',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -118,4 +119,16 @@ export async function fetchSeedData(): Promise<{
 
 export function markSeeded(): void {
   localStorage.setItem(KEYS.SEEDED, '1');
+}
+
+export function loadPendingSync(): boolean {
+  return localStorage.getItem(KEYS.PENDING_SYNC) === '1';
+}
+
+export function savePendingSync(pending: boolean): void {
+  if (pending) {
+    localStorage.setItem(KEYS.PENDING_SYNC, '1');
+  } else {
+    localStorage.removeItem(KEYS.PENDING_SYNC);
+  }
 }

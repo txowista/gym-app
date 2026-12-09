@@ -3,13 +3,32 @@ import type {
   LoggedExercise,
   LoggedSet,
   MuscleGroup,
+  Program,
   ProgramSlot,
   TrackingType,
+  WeightUnit,
   WorkoutSession,
 } from '../types';
 import type { LastPerformance } from './selectors';
-import { getTodayLocalDate } from './selectors';
+import {
+  formatSetsCompact,
+  getTodayLocalDate,
+  sortSessionsDesc,
+  suggestNextWorkout,
+} from './selectors';
 import { getMuscleGroupLabel, inferMuscleGroup } from '../utils/exerciseVisuals';
+
+export const LB_TO_KG = 0.45359237;
+
+export function convertWeight(
+  weight: number,
+  from: WeightUnit,
+  to: WeightUnit
+): number {
+  if (from === to) return weight;
+  const converted = from === 'lb' ? weight * LB_TO_KG : weight / LB_TO_KG;
+  return Math.round(converted * 10) / 10;
+}
 
 export function computeSetE1RM(
   set: LoggedSet,
@@ -76,7 +95,7 @@ export function computeExerciseMetrics(ex: LoggedExercise): ExerciseMetrics {
 
   const performanceScore =
     bestE1RM !== null
-      ? bestE1RM
+      ? convertWeight(bestE1RM, ex.unit, 'kg')
       : ex.trackingType === 'time'
       ? maxSeconds
       : totalReps;
@@ -290,4 +309,151 @@ export function computeMuscleVolume(
       sets,
     }))
     .sort((a, b) => b.sets - a.sets);
+}
+
+function toLocalYmd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export interface WeeklySummary {
+  weekStart: string;
+  weekEnd: string;
+  gymSessions: number;
+  targetSessions: number;
+  kendoSessions: number;
+  totalMinutes: number;
+  avgRpe: number | null;
+  latestFootPain: { value: number; date: string } | null;
+}
+
+export function computeWeeklySummary(
+  sessions: WorkoutSession[],
+  program: Program | null
+): WeeklySummary {
+  const today = getTodayLocalDate();
+  const [y, m, d] = today.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const dayOffset = (dt.getDay() + 6) % 7; // Mon=0..Sun=6
+  const monday = new Date(y, m - 1, d - dayOffset);
+  const sunday = new Date(y, m - 1, d - dayOffset + 6);
+  const day14Ago = new Date(y, m - 1, d - 14);
+
+  const weekStart = toLocalYmd(monday);
+  const weekEnd = toLocalYmd(sunday);
+  const cutoffStr = toLocalYmd(day14Ago);
+
+  const weekSessions = sessions.filter(
+    (s) => s.date >= weekStart && s.date <= weekEnd
+  );
+
+  const gymSessions = weekSessions.filter(
+    (s) => s.sessionType !== 'kendo'
+  ).length;
+  const kendoSessions = weekSessions.filter(
+    (s) => s.sessionType === 'kendo' || s.kendoContext === 'today'
+  ).length;
+  const totalMinutes = weekSessions.reduce(
+    (acc, s) => acc + Math.round((s.durationSeconds ?? 0) / 60),
+    0
+  );
+
+  const rpes = weekSessions
+    .map(computeSessionAvgRpe)
+    .filter((v): v is number => v !== null);
+  const avgRpe =
+    rpes.length > 0
+      ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10
+      : null;
+
+  const sorted = sortSessionsDesc(sessions);
+  const footEntry = sorted.find(
+    (s) => s.footPain !== undefined && s.date >= cutoffStr
+  );
+
+  return {
+    weekStart,
+    weekEnd,
+    gymSessions,
+    targetSessions: program?.weeks[0]?.days.length ?? 4,
+    kendoSessions,
+    totalMinutes,
+    avgRpe,
+    latestFootPain:
+      footEntry && footEntry.footPain !== undefined
+        ? { value: footEntry.footPain, date: footEntry.date }
+        : null,
+  };
+}
+
+export function buildAiSummaryMarkdown(
+  sessions: WorkoutSession[],
+  program: Program | null,
+  limit = 6
+): string {
+  const lines: string[] = [];
+  const weekly = computeWeeklySummary(sessions, program);
+  const next = suggestNextWorkout(program, sessions);
+  const nextWeek = program?.weeks.find((w) => w.weekNumber === next.weekNumber);
+  const nextDay = nextWeek?.days.find((d) => d.dayInWeek === next.dayInWeek);
+
+  lines.push(`# Resumen de Entrenamientos (${getTodayLocalDate()})`);
+  if (program) {
+    lines.push(`- **Programa activo:** ${program.name}`);
+    if (nextWeek && nextDay) {
+      lines.push(
+        `- **Próxima sesión sugerida:** Semana ${nextWeek.weekNumber}${
+          nextWeek.isDeload ? ' (Deload)' : ''
+        } · ${nextDay.name}`
+      );
+    }
+  }
+
+  const weekBits = [
+    `Gym ${weekly.gymSessions}/${weekly.targetSessions}`,
+    ...(weekly.kendoSessions > 0 ? [`Kendo ${weekly.kendoSessions}`] : []),
+    ...(weekly.totalMinutes > 0 ? [`${weekly.totalMinutes} min`] : []),
+    ...(weekly.avgRpe !== null ? [`RPE medio ${weekly.avgRpe}`] : []),
+    ...(weekly.latestFootPain
+      ? [
+          `Último dolor pies ${weekly.latestFootPain.value}/10 (${weekly.latestFootPain.date})`,
+        ]
+      : []),
+  ];
+  lines.push(`- **Semana actual (${weekly.weekStart} a ${weekly.weekEnd}):** ${weekBits.join(' · ')}`);
+  lines.push('');
+
+  const recent = sortSessionsDesc(sessions).slice(0, limit);
+  lines.push(`## Últimas ${recent.length} sesiones`);
+  if (recent.length === 0) {
+    lines.push('Sin sesiones registradas todavía.');
+    return lines.join('\n');
+  }
+
+  for (const ses of recent) {
+    const typeLabel = ses.sessionType === 'kendo' ? 'Kendo' : 'Gym';
+    const avgRpe = computeSessionAvgRpe(ses);
+    const meta: string[] = [typeLabel];
+    if (ses.weekNumber !== undefined) meta.push(`S${ses.weekNumber}`);
+    if (ses.durationSeconds && ses.durationSeconds > 0) {
+      meta.push(`${Math.round(ses.durationSeconds / 60)} min`);
+    }
+    if (avgRpe !== null) meta.push(`RPE ${avgRpe}`);
+    if (ses.sessionType !== 'kendo' && ses.kendoContext && ses.kendoContext !== 'none') {
+      meta.push(ses.kendoContext === 'today' ? 'Kendo hoy' : 'Kendo ayer');
+    }
+    if (ses.footPain !== undefined) meta.push(`Pies ${ses.footPain}/10`);
+    if (ses.energy !== undefined) meta.push(`Energía ${ses.energy}/5`);
+
+    lines.push(`### ${ses.date} — ${ses.dayName} (${meta.join(' · ')})`);
+    if (ses.note) lines.push(`> Nota sesión: ${ses.note}`);
+    for (const ex of ses.exercises) {
+      const notePart = ex.note ? ` — *${ex.note}*` : '';
+      lines.push(`- **${ex.exerciseName}**: ${formatSetsCompact(ex)}${notePart}`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim();
 }

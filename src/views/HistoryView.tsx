@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Edit3,
   MessageSquare,
   Search,
@@ -17,17 +18,22 @@ import {
   formatSetsCompact,
   sortSessionsDesc,
 } from '../store/selectors';
-import { computePRMap, computeSessionAvgRpe } from '../store/analytics';
+import {
+  buildAiSummaryMarkdown,
+  computePRMap,
+  computeSessionAvgRpe,
+} from '../store/analytics';
 import { rpeBadgeClass } from '../components/RpePicker';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
 import { WorkoutCalendar } from '../components/WorkoutCalendar';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface HistoryViewProps {
   onEditSession: (session: WorkoutSession) => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
-  const { sessions, exercises, deleteSession, showToast } = useApp();
+  const { sessions, exercises, program, deleteSession, showToast } = useApp();
   const [query, setQuery] = useState('');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(
@@ -64,19 +70,39 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
     showToast('Sesión eliminada');
   };
 
+  const handleCopyAiSummary = async () => {
+    const md = buildAiSummaryMarkdown(sessions, program);
+    const ok = await copyTextToClipboard(md);
+    showToast(
+      ok
+        ? 'Resumen copiado para pegar en tu IA'
+        : 'No se pudo copiar al portapapeles'
+    );
+  };
+
   return (
     <div className="space-y-4 pb-28">
       <header className="pt-1">
         <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
           Registro
         </p>
-        <div className="flex items-baseline justify-between">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
-            Historial
-          </h1>
-          <span className="text-xs font-medium text-slate-500">
-            {sessions.length} sesiones
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
+              Historial
+            </h1>
+            <span className="text-xs font-medium text-slate-500">
+              {sessions.length} sesiones
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyAiSummary}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Resumen IA
+          </button>
         </div>
       </header>
 
@@ -137,6 +163,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                             S{ses.weekNumber}
                           </span>
                         )}
+                        {ses.sessionType === 'kendo' && (
+                          <span className="rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                            Kendo
+                          </span>
+                        )}
+                        {ses.sessionType !== 'kendo' &&
+                          ses.kendoContext &&
+                          ses.kendoContext !== 'none' && (
+                            <span className="rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                              {ses.kendoContext === 'today' ? 'Kendo hoy' : 'Kendo ayer'}
+                            </span>
+                          )}
+                        {ses.footPain !== undefined && (
+                          <span
+                            className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              ses.footPain <= 2
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : ses.footPain <= 4
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            Pies {ses.footPain}/10
+                          </span>
+                        )}
+                        {ses.energy !== undefined && (
+                          <span className="tabular-nums rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            Energía {ses.energy}/5
+                          </span>
+                        )}
                         {prCount > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                             <Trophy className="h-3 w-3 text-amber-600" />
@@ -149,7 +205,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                       </h2>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500">
                         <span>
-                          {ses.exercises.length} ejercicios · {totalSets} series
+                          {ses.sessionType === 'kendo' && ses.exercises.length === 0
+                            ? 'Sesión de Kendo'
+                            : `${ses.exercises.length} ejercicios · ${totalSets} series`}
                         </span>
                         {ses.durationSeconds !== undefined &&
                           ses.durationSeconds > 0 && (

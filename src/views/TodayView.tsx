@@ -13,13 +13,14 @@ import { useApp } from '../store/AppContext';
 import {
   buildBlankDraftSession,
   buildDraftSessionFromDay,
+  buildKendoDraftSession,
   formatDateShort,
   formatSetsCompact,
   formatSlotTarget,
   getLastPerformanceForExercise,
   suggestNextWorkout,
 } from '../store/selectors';
-import { getProgressionSuggestion } from '../store/analytics';
+import { computeWeeklySummary, getProgressionSuggestion } from '../store/analytics';
 import { SyncBadge } from '../components/SyncBadge';
 import { ExercisePickerModal } from '../components/ExercisePickerModal';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
@@ -127,6 +128,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const isSuggestedDay =
     currentWeek?.weekNumber === suggested.weekNumber &&
     currentDay?.dayInWeek === suggested.dayInWeek;
+
+  const weeklySummary = useMemo(
+    () => computeWeeklySummary(sessions, program),
+    [sessions, program]
+  );
 
   if (!program || !currentWeek || !currentDay) {
     return (
@@ -350,6 +356,44 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       )}
 
+      {/* Compact Weekly Summary */}
+      <section className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-bold text-slate-800">Esta semana:</span>
+          <span className="tabular-nums rounded-lg bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">
+            Gym {weeklySummary.gymSessions}/{weeklySummary.targetSessions}
+          </span>
+          {weeklySummary.kendoSessions > 0 && (
+            <span className="tabular-nums rounded-lg bg-teal-50 px-2 py-0.5 font-semibold text-teal-800">
+              Kendo {weeklySummary.kendoSessions}
+            </span>
+          )}
+          {weeklySummary.avgRpe !== null && (
+            <span className="tabular-nums rounded-lg bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+              RPE {weeklySummary.avgRpe}
+            </span>
+          )}
+          {weeklySummary.latestFootPain !== null && (
+            <span
+              className={`tabular-nums rounded-lg px-2 py-0.5 font-semibold ${
+                weeklySummary.latestFootPain.value <= 2
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : weeklySummary.latestFootPain.value <= 4
+                  ? 'bg-amber-50 text-amber-800'
+                  : 'bg-rose-50 text-rose-700'
+              }`}
+            >
+              Pies {weeklySummary.latestFootPain.value}/10
+            </span>
+          )}
+        </div>
+        {currentWeek.isDeload && (
+          <span className="rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+            Semana de descarga
+          </span>
+        )}
+      </section>
+
       {/* Week & Day selectors + desktop action bar */}
       <section className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
         <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
@@ -374,6 +418,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
+            <button
+              type="button"
+              onClick={() => onStartWorkout(buildKendoDraftSession())}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+            >
+              Kendo / Check-in
+            </button>
             <button
               type="button"
               onClick={() => onStartWorkout(buildBlankDraftSession())}
@@ -545,14 +596,23 @@ export const TodayView: React.FC<TodayViewProps> = ({
           Registrar esta sesión ({currentDay.name})
         </button>
 
-        <button
-          type="button"
-          onClick={() => onStartWorkout(buildBlankDraftSession())}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <Dumbbell className="h-4 w-4 text-slate-500" />
-          Empezar sesión libre desde cero
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onStartWorkout(buildBlankDraftSession())}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white py-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Dumbbell className="h-4 w-4 text-slate-500" />
+            Sesión libre
+          </button>
+          <button
+            type="button"
+            onClick={() => onStartWorkout(buildKendoDraftSession())}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/70 py-3 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+          >
+            Kendo / Check-in
+          </button>
+        </div>
       </div>
 
       {pickingSlot && (

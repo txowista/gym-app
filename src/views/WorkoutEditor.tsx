@@ -5,6 +5,8 @@ import {
   ArrowUp,
   Check,
   Clock,
+  Copy,
+  Equal,
   Plus,
   Trash2,
   X,
@@ -13,6 +15,7 @@ import type {
   Exercise,
   LoggedExercise,
   LoggedSet,
+  ProgramSlot,
   WorkoutSession,
 } from '../types';
 import { useApp } from '../store/AppContext';
@@ -21,6 +24,7 @@ import {
   formatDateShort,
   getLastPerformanceForExercise,
   uid,
+  type LastPerformance,
 } from '../store/selectors';
 
 function formatPrevSetCell(
@@ -48,6 +52,7 @@ import { RpePickerModal, rpeBadgeClass } from '../components/RpePicker';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
 import { ExerciseDetailModal } from '../components/ExerciseDetailModal';
 import { ExerciseThumbnailStrip } from '../components/ExerciseThumbnailStrip';
+import { NumericInput } from '../components/NumericInput';
 
 interface WorkoutEditorProps {
   initialSession: WorkoutSession;
@@ -62,8 +67,15 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   onCancel,
   onSaved,
 }) => {
-  const { exercises, sessions, upsertSession, upsertExercise, setDraftSession, showToast } =
-    useApp();
+  const {
+    program,
+    exercises,
+    sessions,
+    upsertSession,
+    upsertExercise,
+    setDraftSession,
+    showToast,
+  } = useApp();
 
   const [session, setSession] = useState<WorkoutSession>(initialSession);
   const [saving, setSaving] = useState(false);
@@ -269,8 +281,59 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     }));
   };
 
+  const copyAllFromLastPerf = (exIdx: number, lastPerf: LastPerformance) => {
+    const prevWork = lastPerf.exercise.sets.filter((s) => !s.warmup);
+    const source = prevWork.length > 0 ? prevWork : lastPerf.exercise.sets;
+    if (source.length === 0) return;
+
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        let workCursor = 0;
+        const nextSets = ex.sets.map((s) => {
+          if (s.warmup) return s;
+          const match = source[workCursor++];
+          if (!match) return s;
+          return {
+            ...s,
+            weight: match.weight,
+            reps: match.reps,
+            repsLeft: match.repsLeft,
+            repsRight: match.repsRight,
+            seconds: match.seconds,
+            secondsLeft: match.secondsLeft,
+            secondsRight: match.secondsRight,
+            rpe: match.rpe,
+          };
+        });
+        return { ...ex, sets: nextSets };
+      }),
+    }));
+    showToast('Series anteriores copiadas');
+  };
+
+  const equalizeWeight = (exIdx: number) => {
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const firstWork = ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
+        if (!firstWork) return ex;
+        const targetWeight = firstWork.weight;
+        return {
+          ...ex,
+          sets: ex.sets.map((s) =>
+            s.warmup ? s : { ...s, weight: targetWeight }
+          ),
+        };
+      }),
+    }));
+    showToast('Peso igualado en todas las series');
+  };
+
   const handleSave = async () => {
-    if (session.exercises.length === 0) {
+    if (session.exercises.length === 0 && session.sessionType !== 'kendo') {
       showToast('Añade al menos un ejercicio');
       return;
     }
@@ -287,16 +350,29 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     }
   };
 
-  const parseNum = (val: string): number => {
-    if (val === '' || val === '-') return 0;
-    const n = Number(val.replace(',', '.'));
-    return Number.isNaN(n) ? 0 : n;
-  };
-
   const activeRpeSet =
     rpeTarget !== null
       ? session.exercises[rpeTarget.exIdx]?.sets[rpeTarget.setIdx]
       : undefined;
+
+  const substitutingSuggestedIds = useMemo(() => {
+    if (substitutingIndex === null) return [];
+    const targetEx = session.exercises[substitutingIndex];
+    if (!targetEx) return [];
+    if (targetEx.slotId && program) {
+      for (const week of program.weeks) {
+        for (const day of week.days) {
+          const foundSlot: ProgramSlot | undefined = day.slots.find(
+            (sl) => sl.id === targetEx.slotId
+          );
+          if (foundSlot) {
+            return [foundSlot.exerciseId, ...foundSlot.alternatives];
+          }
+        }
+      }
+    }
+    return exMap.has(targetEx.exerciseId) ? [targetEx.exerciseId] : [];
+  }, [substitutingIndex, session.exercises, program, exMap]);
 
   const durationMinutes =
     session.durationSeconds !== undefined && session.durationSeconds > 0
@@ -396,6 +472,153 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
               {m}m
             </button>
           ))}
+        </div>
+
+        {/* Budo / Kendo & Recovery Context */}
+        <div className="mt-3 space-y-2 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500">Tipo:</span>
+              {(['gym', 'kendo'] as const).map((tp) => {
+                const active = (session.sessionType ?? 'gym') === tp;
+                return (
+                  <button
+                    key={tp}
+                    type="button"
+                    onClick={() =>
+                      updateSession((prev) => ({
+                        ...prev,
+                        sessionType: tp,
+                        kendoContext: tp === 'kendo' ? 'today' : prev.kendoContext,
+                        dayName:
+                          tp === 'kendo' && prev.dayName === 'Sesión libre'
+                            ? 'Kendo'
+                            : tp === 'gym' && prev.dayName === 'Kendo'
+                            ? 'Sesión libre'
+                            : prev.dayName,
+                      }))
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? tp === 'kendo'
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tp === 'gym' ? 'Gimnasio' : 'Kendo'}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(session.sessionType ?? 'gym') === 'gym' && (
+              <div className="flex items-center gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Kendo:</span>
+                {([
+                  ['none', 'No'],
+                  ['yesterday', 'Ayer'],
+                  ['today', 'Hoy'],
+                ] as const).map(([val, label]) => {
+                  const active = (session.kendoContext ?? 'none') === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() =>
+                        updateSession((prev) => ({
+                          ...prev,
+                          kendoContext: val,
+                        }))
+                      }
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                        active
+                          ? 'border-teal-600 bg-teal-50 text-teal-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500">
+              Dolor pies (0–10):
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                updateSession((prev) => ({ ...prev, footPain: undefined }))
+              }
+              className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                session.footPain === undefined
+                  ? 'border-slate-700 bg-slate-800 text-white'
+                  : 'border-slate-200 bg-white text-slate-500'
+              }`}
+            >
+              —
+            </button>
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
+              const active = session.footPain === n;
+              const activeCls =
+                n <= 2
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : n <= 4
+                  ? 'border-amber-500 bg-amber-500 text-white'
+                  : 'border-rose-600 bg-rose-600 text-white';
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() =>
+                    updateSession((prev) => ({
+                      ...prev,
+                      footPain: prev.footPain === n ? undefined : n,
+                    }))
+                  }
+                  className={`tabular-nums h-6 min-w-[24px] rounded-md border px-1 text-[11px] font-bold transition ${
+                    active
+                      ? activeCls
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {n}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500">
+              Energía (1–5):
+            </span>
+            {([1, 2, 3, 4, 5] as const).map((lvl) => {
+              const active = session.energy === lvl;
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() =>
+                    updateSession((prev) => ({
+                      ...prev,
+                      energy: prev.energy === lvl ? undefined : lvl,
+                    }))
+                  }
+                  className={`tabular-nums h-6 min-w-[26px] rounded-md border px-1.5 text-[11px] font-bold transition ${
+                    active
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {lvl}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="mt-2.5">
@@ -601,18 +824,47 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                 </button>
               </div>
 
-              {/* Last time note */}
-              {lastPerf && (
-                <div className="mt-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
-                  <span className="font-semibold text-slate-700">
-                    Última vez: {formatDateShort(lastPerf.date)}
-                  </span>
-                  <span className="ml-1.5 text-slate-400">
-                    (toca &ldquo;Anterior&rdquo; para copiar serie)
-                  </span>
-                  {lastPerf.exercise.note && (
-                    <p className="mt-1 text-amber-800">Nota anterior: {lastPerf.exercise.note}</p>
-                  )}
+              {/* Last time note & quick fill actions */}
+              {(lastPerf || ex.sets.filter((s) => !s.warmup).length > 1) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                  <div className="min-w-0 flex-1">
+                    {lastPerf ? (
+                      <>
+                        <span className="font-semibold text-slate-700">
+                          Última vez: {formatDateShort(lastPerf.date)}
+                        </span>
+                        {lastPerf.exercise.note && (
+                          <p className="mt-0.5 text-amber-800">
+                            Nota anterior: {lastPerf.exercise.note}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-slate-400">Acciones rápidas</span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {lastPerf && (
+                      <button
+                        type="button"
+                        onClick={() => copyAllFromLastPerf(exIdx, lastPerf)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copiar anterior
+                      </button>
+                    )}
+                    {ex.sets.filter((s) => !s.warmup).length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => equalizeWeight(exIdx)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Equal className="h-3 w-3" />
+                        Igualar peso
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -647,9 +899,11 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                     </div>
 
                     {ex.sets.map((s, setIdx) => {
-                      const prevMatch = s.warmup
-                        ? undefined
-                        : prevFallback[workIdxCounter++];
+                      const effectiveNum = s.warmup ? null : ++workIdxCounter;
+                      const prevMatch =
+                        effectiveNum !== null
+                          ? prevFallback[effectiveNum - 1]
+                          : undefined;
                       const prevLabel = formatPrevSetCell(
                         prevMatch,
                         lastPerf?.exercise.trackingType ?? ex.trackingType,
@@ -675,7 +929,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                                 : 'border-slate-200 bg-slate-50 text-slate-700'
                             }`}
                           >
-                            {s.warmup ? 'W' : setIdx + 1}
+                            {s.warmup ? 'W' : effectiveNum}
                           </button>
 
                           <button
@@ -708,68 +962,62 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                             {prevLabel}
                           </button>
 
-                          <input
-                            type="number"
-                            step="any"
-                            inputMode="decimal"
+                          <NumericInput
+                            allowDecimal
+                            ariaLabel={`Peso serie ${effectiveNum ?? 'W'}`}
                             value={s.weight}
-                            onChange={(e) =>
-                              updateSet(exIdx, setIdx, {
-                                weight: parseNum(e.target.value),
-                              })
+                            onChangeValue={(weight) =>
+                              updateSet(exIdx, setIdx, { weight })
                             }
                             className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-1.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
                           />
 
                           {ex.unilateral ? (
                             <div className="grid grid-cols-2 gap-1">
-                              <input
-                                type="number"
-                                inputMode="numeric"
+                              <NumericInput
+                                ariaLabel={`Izquierda serie ${effectiveNum ?? 'W'}`}
                                 value={
                                   isTime ? s.secondsLeft ?? 0 : s.repsLeft ?? 0
                                 }
-                                onChange={(e) =>
+                                onChangeValue={(val) =>
                                   updateSet(
                                     exIdx,
                                     setIdx,
                                     isTime
-                                      ? { secondsLeft: parseNum(e.target.value) }
-                                      : { repsLeft: parseNum(e.target.value) }
+                                      ? { secondsLeft: val }
+                                      : { repsLeft: val }
                                   )
                                 }
                                 className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-0.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
                               />
-                              <input
-                                type="number"
-                                inputMode="numeric"
+                              <NumericInput
+                                ariaLabel={`Derecha serie ${effectiveNum ?? 'W'}`}
                                 value={
                                   isTime ? s.secondsRight ?? 0 : s.repsRight ?? 0
                                 }
-                                onChange={(e) =>
+                                onChangeValue={(val) =>
                                   updateSet(
                                     exIdx,
                                     setIdx,
                                     isTime
-                                      ? { secondsRight: parseNum(e.target.value) }
-                                      : { repsRight: parseNum(e.target.value) }
+                                      ? { secondsRight: val }
+                                      : { repsRight: val }
                                   )
                                 }
                                 className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-0.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
                               />
                             </div>
                           ) : (
-                            <input
-                              type="number"
-                              inputMode="numeric"
+                            <NumericInput
+                              ariaLabel={`${
+                                isTime ? 'Segundos' : 'Repeticiones'
+                              } serie ${effectiveNum ?? 'W'}`}
                               value={isTime ? s.seconds ?? 0 : s.reps ?? 0}
-                              onChange={(e) =>
+                              onChangeValue={(val) =>
                                 updateSet(
                                   exIdx,
                                   setIdx,
-                                  isTime
-                                    ? { seconds: parseNum(e.target.value) }
-                                    : { reps: parseNum(e.target.value) }
+                                  isTime ? { seconds: val } : { reps: val }
                                 )
                               }
                               className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-1.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
@@ -881,11 +1129,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
           title="Sustituir por otro ejercicio"
           exercises={exercises}
           selectedId={session.exercises[substitutingIndex]?.exerciseId}
-          suggestedIds={
-            exMap.has(session.exercises[substitutingIndex]?.exerciseId)
-              ? [session.exercises[substitutingIndex].exerciseId]
-              : []
-          }
+          suggestedIds={substitutingSuggestedIds}
           onSelect={(ex) => handleSubstituteExercise(substitutingIndex, ex)}
           onCreateExercise={upsertExercise}
           onClose={() => setSubstitutingIndex(null)}

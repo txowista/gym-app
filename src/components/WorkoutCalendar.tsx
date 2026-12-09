@@ -137,7 +137,13 @@ export const WorkoutCalendar: React.FC<WorkoutCalendarProps> = ({
         {cells.map((day, idx) => {
           if (day === null) return <div key={`empty-${idx}`} className="h-8" />;
           const dateStr = `${monthPrefix}-${String(day).padStart(2, '0')}`;
-          const hasSes = sessionsByDate.has(dateStr);
+          const daySessions = sessionsByDate.get(dateStr) ?? [];
+          const hasSes = daySessions.length > 0;
+          const hasGym = daySessions.some((s) => s.sessionType !== 'kendo');
+          const hasKendo = daySessions.some(
+            (s) => s.sessionType === 'kendo' || s.kendoContext === 'today'
+          );
+          const isOnlyKendo = hasKendo && !hasGym;
           const isSelected = selectedDate === dateStr;
           return (
             <button
@@ -145,15 +151,25 @@ export const WorkoutCalendar: React.FC<WorkoutCalendarProps> = ({
               type="button"
               disabled={!hasSes}
               onClick={() => onSelectDate(isSelected ? null : dateStr)}
-              className={`tabular-nums flex h-8 items-center justify-center rounded-lg text-xs transition ${
+              className={`tabular-nums relative flex h-8 items-center justify-center rounded-lg text-xs transition ${
                 isSelected
                   ? 'bg-indigo-600 font-bold text-white shadow-xs'
+                  : isOnlyKendo
+                  ? 'bg-teal-100 font-bold text-teal-800 hover:bg-teal-200'
                   : hasSes
                   ? 'bg-indigo-100 font-bold text-indigo-800 hover:bg-indigo-200'
                   : 'text-slate-400'
               }`}
             >
               {day}
+              {hasGym && hasKendo && (
+                <span
+                  title="Incluye Kendo"
+                  className={`absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full ${
+                    isSelected ? 'bg-teal-200' : 'bg-teal-500'
+                  }`}
+                />
+              )}
             </button>
           );
         })}

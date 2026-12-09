@@ -36,6 +36,7 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
     sessions,
     syncConfig,
     syncError,
+    hasPendingChanges,
     updateSyncConfig,
     syncPushNow,
     syncPullNow,
@@ -185,11 +186,11 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
   };
 
   const handlePush = async () => {
-    saveConfigToStore();
+    const cfg = saveConfigToStore();
     setBusyMsg('Subiendo archivos a GitHub...');
     setStatusMsg(null);
     try {
-      await syncPushNow();
+      await syncPushNow(cfg);
       setStatusMsg({ type: 'ok', text: 'Todo subido correctamente a GitHub.' });
     } catch (err) {
       setStatusMsg({
@@ -202,11 +203,19 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
   };
 
   const handlePull = async () => {
-    saveConfigToStore();
+    if (
+      hasPendingChanges &&
+      !window.confirm(
+        'Tienes cambios locales pendientes de subir. Si bajas desde GitHub ahora se sobrescribirán. ¿Continuar?'
+      )
+    ) {
+      return;
+    }
+    const cfg = saveConfigToStore();
     setBusyMsg('Descargando datos desde GitHub...');
     setStatusMsg(null);
     try {
-      await syncPullNow();
+      await syncPullNow(cfg);
       setStatusMsg({ type: 'ok', text: 'Datos actualizados desde GitHub.' });
     } catch (err) {
       setStatusMsg({
@@ -620,6 +629,22 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
               </div>
             </div>
 
+            {hasPendingChanges && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                Tienes cambios locales pendientes de subir. Se sincronizarán automáticamente al tener conexión o al pulsar <strong>Subir</strong>.
+              </p>
+            )}
+
+            {syncConfig.lastSyncedAt && (
+              <p className="text-[11px] text-slate-400">
+                Última sincronización:{' '}
+                {new Intl.DateTimeFormat('es-ES', {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                }).format(new Date(syncConfig.lastSyncedAt))}
+              </p>
+            )}
+
             {busyMsg && (
               <p className="rounded-xl bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700">
                 {busyMsg}
@@ -696,22 +721,24 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
               </label>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    '¿Restaurar los datos iniciales importados de Liftosaur? Esto sobrescribirá los cambios locales no subidos.'
-                  )
-                ) {
-                  resetToSeedData();
-                }
-              }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-medium text-slate-500 hover:bg-slate-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Restaurar datos iniciales de Liftosaur
-            </button>
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      '¿Restaurar los datos iniciales importados de Liftosaur? Esto sobrescribirá los cambios locales no subidos.'
+                    )
+                  ) {
+                    resetToSeedData();
+                  }
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-xs font-medium text-slate-500 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restaurar datos iniciales de Liftosaur
+              </button>
+            )}
           </section>
         </div>
       )}

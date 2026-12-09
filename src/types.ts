@@ -90,6 +90,10 @@ export interface LoggedExercise {
 export interface WorkoutSession {
   id: string;
   date: string; // YYYY-MM-DD local date
+  sessionType?: 'gym' | 'kendo';
+  kendoContext?: 'none' | 'yesterday' | 'today';
+  footPain?: number;
+  energy?: 1 | 2 | 3 | 4 | 5;
   programId?: string;
   programName?: string;
   weekNumber?: number;
@@ -110,7 +114,13 @@ export interface GitHubSyncConfig {
   lastSyncedAt?: string;
 }
 
-export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+export type SyncStatus =
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'pending'
+  | 'offline'
+  | 'error';
 
 export interface SeedManifest {
   historyMonths: string[];

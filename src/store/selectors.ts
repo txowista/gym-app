@@ -127,7 +127,10 @@ export function suggestNextWorkout(
   }
   const sorted = sortSessionsDesc(sessions);
   const lastProgramSession = sorted.find(
-    (s) => s.weekNumber !== undefined && s.dayInWeek !== undefined
+    (s) =>
+      s.sessionType !== 'kendo' &&
+      s.weekNumber !== undefined &&
+      s.dayInWeek !== undefined
   );
   if (!lastProgramSession) {
     return {
@@ -371,7 +374,23 @@ export function buildBlankDraftSession(): WorkoutSession {
   return {
     id: uid('ses'),
     date: getTodayLocalDate(),
+    sessionType: 'gym',
     dayName: 'Sesión libre',
+    exercises: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export function buildKendoDraftSession(): WorkoutSession {
+  const nowIso = new Date().toISOString();
+  return {
+    id: uid('ses'),
+    date: getTodayLocalDate(),
+    sessionType: 'kendo',
+    kendoContext: 'today',
+    dayName: 'Kendo',
+    durationSeconds: 3600,
     exercises: [],
     createdAt: nowIso,
     updatedAt: nowIso,

@@ -1,4 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type {
   Exercise,
   GitHubSyncConfig,
@@ -11,18 +18,25 @@ import {
   isAlreadySeeded,
   loadDraftSession,
   loadExercises,
+  loadPendingSync,
   loadProgram,
   loadSessions,
   loadSyncConfig,
   markSeeded,
   saveDraftSession,
   saveExercises,
+  savePendingSync,
   saveProgram,
   saveSessions,
   saveSyncConfig,
 } from './storage';
 import { sortSessionsDesc } from './selectors';
-import { isGitHubConfigured, pullFromGitHub, pushToGitHub } from '../sync/github';
+import {
+  isGitHubConfigured,
+  pullFromGitHub,
+  pushToGitHub,
+  type PushScope,
+} from '../sync/github';
 import { inferMuscleGroup } from '../utils/exerciseVisuals';
 
 interface AppContextValue {
@@ -33,6 +47,7 @@ interface AppContextValue {
   syncConfig: GitHubSyncConfig;
   syncStatus: SyncStatus;
   syncError: string | null;
+  hasPendingChanges: boolean;
   draftSession: WorkoutSession | null;
   toast: string | null;
   showToast: (msg: string) => void;
@@ -42,8 +57,11 @@ interface AppContextValue {
   upsertExercise: (exercise: Exercise) => Promise<void>;
   updateProgram: (program: Program) => Promise<void>;
   updateSyncConfig: (config: GitHubSyncConfig) => void;
-  syncPushNow: () => Promise<void>;
-  syncPullNow: () => Promise<void>;
+  syncPushNow: (configOverride?: GitHubSyncConfig) => Promise<void>;
+  syncPullNow: (
+    configOverride?: GitHubSyncConfig,
+    options?: { silent?: boolean }
+  ) => Promise<void>;
   resetToSeedData: () => Promise<void>;
   importBackupJson: (data: {
     exercises?: Exercise[];
@@ -60,10 +78,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [program, setProgram] = useState<Program | null>(null);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadSyncConfig());
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [hasPendingChanges, setHasPendingChanges] = useState<boolean>(() =>
+    loadPendingSync()
+  );
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
+    if (loadPendingSync()) {
+      return typeof navigator !== 'undefined' && !navigator.onLine
+        ? 'offline'
+        : 'pending';
+    }
+    return typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle';
+  });
   const [syncError, setSyncError] = useState<string | null>(null);
   const [draftSession, setDraftState] = useState<WorkoutSession | null>(() => loadDraftSession());
   const [toast, setToast] = useState<string | null>(null);
+
+  const bootSyncedRef = useRef(false);
+  const stateRef = useRef({
+    exercises,
+    program,
+    sessions,
+    syncConfig,
+    hasPendingChanges,
+  });
+  stateRef.current = {
+    exercises,
+    program,
+    sessions,
+    syncConfig,
+    hasPendingChanges,
+  };
+
+  const setPendingSyncState = useCallback((pending: boolean) => {
+    setHasPendingChanges(pending);
+    savePendingSync(pending);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -157,12 +206,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nextProgram: Program | null,
       nextSessions: WorkoutSession[],
       cfg: GitHubSyncConfig,
-      months?: string[]
+      scope: PushScope
     ) => {
       if (!isGitHubConfigured(cfg)) return;
+      setPendingSyncState(true);
       if (!navigator.onLine) {
         setSyncStatus('offline');
-        setSyncError('Sin conexión. Guardado localmente.');
+        setSyncError('Sin conexión. Guardado en local; se subirá al reconectar.');
         return;
       }
       setSyncStatus('syncing');
@@ -171,18 +221,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await pushToGitHub(
           cfg,
           { exercises: nextExercises, program: nextProgram, sessions: nextSessions },
-          months
+          scope
         );
         const updatedCfg = { ...cfg, lastSyncedAt: new Date().toISOString() };
         setSyncConfig(updatedCfg);
         saveSyncConfig(updatedCfg);
+        setPendingSyncState(false);
         setSyncStatus('synced');
       } catch (err) {
+        setPendingSyncState(true);
         setSyncStatus('error');
         setSyncError(err instanceof Error ? err.message : 'Error de sincronización');
       }
     },
-    []
+    [setPendingSyncState]
   );
 
   const upsertSession = useCallback(
@@ -200,7 +252,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const affectedMonths = new Set<string>([normalized.date.slice(0, 7)]);
       if (existing) affectedMonths.add(existing.date.slice(0, 7));
-      await runBackgroundPush(exercises, program, next, syncConfig, Array.from(affectedMonths));
+      await runBackgroundPush(exercises, program, next, syncConfig, {
+        months: Array.from(affectedMonths),
+      });
     },
     [sessions, exercises, program, syncConfig, runBackgroundPush]
   );
@@ -212,7 +266,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSessions(next);
       saveSessions(next);
       if (target) {
-        await runBackgroundPush(exercises, program, next, syncConfig, [target.date.slice(0, 7)]);
+        await runBackgroundPush(exercises, program, next, syncConfig, {
+          months: [target.date.slice(0, 7)],
+        });
       }
     },
     [sessions, exercises, program, syncConfig, runBackgroundPush]
@@ -228,7 +284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setExercises(next);
       saveExercises(next);
-      await runBackgroundPush(next, program, sessions, syncConfig, []);
+      await runBackgroundPush(next, program, sessions, syncConfig, { exercises: true });
     },
     [exercises, program, sessions, syncConfig, runBackgroundPush]
   );
@@ -237,7 +293,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (nextProgram: Program) => {
       setProgram(nextProgram);
       saveProgram(nextProgram);
-      await runBackgroundPush(exercises, nextProgram, sessions, syncConfig, []);
+      await runBackgroundPush(exercises, nextProgram, sessions, syncConfig, {
+        program: true,
+      });
     },
     [exercises, sessions, syncConfig, runBackgroundPush]
   );
@@ -248,61 +306,145 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSyncError(null);
   }, []);
 
-  const syncPushNow = useCallback(async () => {
-    if (!isGitHubConfigured(syncConfig)) {
-      throw new Error('Configura primero el repositorio y el token.');
-    }
-    setSyncStatus('syncing');
-    setSyncError(null);
-    try {
-      await pushToGitHub(syncConfig, { exercises, program, sessions });
-      const updatedCfg = { ...syncConfig, lastSyncedAt: new Date().toISOString() };
-      setSyncConfig(updatedCfg);
-      saveSyncConfig(updatedCfg);
-      setSyncStatus('synced');
-      showToast('Datos subidos a GitHub');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error subiendo a GitHub';
-      setSyncStatus('error');
-      setSyncError(msg);
-      throw err;
-    }
-  }, [syncConfig, exercises, program, sessions, showToast]);
+  const syncPushNow = useCallback(
+    async (configOverride?: GitHubSyncConfig) => {
+      const cfg = configOverride ?? syncConfig;
+      if (!isGitHubConfigured(cfg)) {
+        throw new Error('Configura primero el repositorio y el token.');
+      }
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        await pushToGitHub(cfg, { exercises, program, sessions });
+        const updatedCfg = { ...cfg, lastSyncedAt: new Date().toISOString() };
+        setSyncConfig(updatedCfg);
+        saveSyncConfig(updatedCfg);
+        setPendingSyncState(false);
+        setSyncStatus('synced');
+        showToast('Datos subidos a GitHub');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error subiendo a GitHub';
+        setSyncStatus('error');
+        setSyncError(msg);
+        throw err;
+      }
+    },
+    [syncConfig, exercises, program, sessions, setPendingSyncState, showToast]
+  );
 
-  const syncPullNow = useCallback(async () => {
-    if (!isGitHubConfigured(syncConfig)) {
-      throw new Error('Configura primero el repositorio y el token.');
-    }
+  const syncPullNow = useCallback(
+    async (
+      configOverride?: GitHubSyncConfig,
+      options?: { silent?: boolean }
+    ) => {
+      const cfg = configOverride ?? syncConfig;
+      if (!isGitHubConfigured(cfg)) {
+        throw new Error('Configura primero el repositorio y el token.');
+      }
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const pulled = await pullFromGitHub(cfg);
+        if (pulled.exercises) {
+          setExercises(pulled.exercises);
+          saveExercises(pulled.exercises);
+        }
+        if (pulled.program) {
+          setProgram(pulled.program);
+          saveProgram(pulled.program);
+        }
+        if (pulled.sessions) {
+          const sorted = sortSessionsDesc(pulled.sessions);
+          setSessions(sorted);
+          saveSessions(sorted);
+        }
+        const updatedCfg = { ...cfg, lastSyncedAt: new Date().toISOString() };
+        setSyncConfig(updatedCfg);
+        saveSyncConfig(updatedCfg);
+        markSeeded();
+        setPendingSyncState(false);
+        setSyncStatus('synced');
+        if (!options?.silent) {
+          showToast('Datos descargados de GitHub');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error descargando de GitHub';
+        setSyncStatus('error');
+        setSyncError(msg);
+        throw err;
+      }
+    },
+    [syncConfig, setPendingSyncState, showToast]
+  );
+
+  const flushPendingPush = useCallback(async () => {
+    const snap = stateRef.current;
+    if (!isGitHubConfigured(snap.syncConfig) || !navigator.onLine) return;
     setSyncStatus('syncing');
     setSyncError(null);
     try {
-      const pulled = await pullFromGitHub(syncConfig);
-      if (pulled.exercises) {
-        setExercises(pulled.exercises);
-        saveExercises(pulled.exercises);
-      }
-      if (pulled.program) {
-        setProgram(pulled.program);
-        saveProgram(pulled.program);
-      }
-      if (pulled.sessions) {
-        const sorted = sortSessionsDesc(pulled.sessions);
-        setSessions(sorted);
-        saveSessions(sorted);
-      }
-      const updatedCfg = { ...syncConfig, lastSyncedAt: new Date().toISOString() };
+      await pushToGitHub(snap.syncConfig, {
+        exercises: snap.exercises,
+        program: snap.program,
+        sessions: snap.sessions,
+      });
+      const updatedCfg = {
+        ...snap.syncConfig,
+        lastSyncedAt: new Date().toISOString(),
+      };
       setSyncConfig(updatedCfg);
       saveSyncConfig(updatedCfg);
-      markSeeded();
+      setPendingSyncState(false);
       setSyncStatus('synced');
-      showToast('Datos descargados de GitHub');
+      showToast('Cambios pendientes sincronizados con GitHub');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error descargando de GitHub';
       setSyncStatus('error');
-      setSyncError(msg);
-      throw err;
+      setSyncError(err instanceof Error ? err.message : 'Error de sincronización');
     }
-  }, [syncConfig, showToast]);
+  }, [setPendingSyncState, showToast]);
+
+  // Automatic sync on app startup (push pending offline edits or silently pull remote updates)
+  useEffect(() => {
+    if (!ready || bootSyncedRef.current) return;
+    bootSyncedRef.current = true;
+    const snap = stateRef.current;
+    if (!isGitHubConfigured(snap.syncConfig)) return;
+    if (!navigator.onLine) {
+      setSyncStatus('offline');
+      return;
+    }
+    if (loadPendingSync()) {
+      void flushPendingPush();
+    } else {
+      void syncPullNow(snap.syncConfig, { silent: true }).catch(() => {
+        // Keep local data usable if silent auto-pull fails
+      });
+    }
+  }, [ready, flushPendingPush, syncPullNow]);
+
+  // Auto-retry pending push when connection comes back
+  useEffect(() => {
+    const handleOffline = () => {
+      if (isGitHubConfigured(stateRef.current.syncConfig)) {
+        setSyncStatus('offline');
+      }
+    };
+    const handleOnline = () => {
+      const snap = stateRef.current;
+      if (!isGitHubConfigured(snap.syncConfig)) return;
+      if (snap.hasPendingChanges) {
+        void flushPendingPush();
+      } else {
+        setSyncStatus('idle');
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [flushPendingPush]);
 
   const resetToSeedData = useCallback(async () => {
     const seed = await fetchSeedData();
@@ -353,6 +495,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncConfig,
         syncStatus,
         syncError,
+        hasPendingChanges,
         draftSession,
         toast,
         showToast,

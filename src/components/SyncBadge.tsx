@@ -1,10 +1,10 @@
 import React from 'react';
-import { Cloud, CloudOff, Loader2, AlertCircle, Check } from 'lucide-react';
+import { Cloud, CloudOff, Clock, Loader2, AlertCircle, Check } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { isGitHubConfigured } from '../sync/github';
 
 export const SyncBadge: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
-  const { syncConfig, syncStatus } = useApp();
+  const { syncConfig, syncStatus, hasPendingChanges } = useApp();
   const configured = isGitHubConfigured(syncConfig);
 
   if (!configured) {
@@ -54,7 +54,20 @@ export const SyncBadge: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
         className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800"
       >
         <CloudOff className="h-3.5 w-3.5" />
-        Offline
+        {hasPendingChanges ? 'Offline (pend.)' : 'Offline'}
+      </button>
+    );
+  }
+
+  if (syncStatus === 'pending' || hasPendingChanges) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800"
+      >
+        <Clock className="h-3.5 w-3.5" />
+        Pendiente
       </button>
     );
   }

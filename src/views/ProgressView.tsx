@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, Search, TrendingUp, Trophy } from 'lucide-react';
+import { BarChart3, Copy, Search, TrendingUp, Trophy } from 'lucide-react';
 import type { WeightUnit } from '../types';
 import { useApp } from '../store/AppContext';
 import {
@@ -9,24 +9,32 @@ import {
   sortSessionsDesc,
 } from '../store/selectors';
 import {
+  buildAiSummaryMarkdown,
   computeExerciseMetrics,
   computeMuscleVolume,
   computePRMap,
+  computeWeeklySummary,
+  convertWeight,
 } from '../store/analytics';
 import { rpeBadgeClass } from '../components/RpePicker';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
 import { getMuscleIconSrc } from '../utils/exerciseVisuals';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 type ChartMetric = 'load' | 'e1rm' | 'rpe';
 
 export const ProgressView: React.FC = () => {
-  const { sessions, exercises } = useApp();
+  const { sessions, exercises, program, showToast } = useApp();
   const [query, setQuery] = useState('');
   const [volumeWindow, setVolumeWindow] = useState<7 | 30>(7);
   const [metric, setMetric] = useState<ChartMetric>('load');
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const { prKeys } = useMemo(() => computePRMap(sessions), [sessions]);
+  const weeklySummary = useMemo(
+    () => computeWeeklySummary(sessions, program),
+    [sessions, program]
+  );
 
   const muscleVolume = useMemo(
     () => computeMuscleVolume(sessions, exercises, volumeWindow),
@@ -100,6 +108,8 @@ export const ProgressView: React.FC = () => {
       ? 'load'
       : metric;
 
+  const displayUnit: WeightUnit = history[0]?.exercise.unit ?? 'kg';
+
   const chartPoints = useMemo(() => {
     const chrono = [...history].reverse();
     return chrono
@@ -110,15 +120,20 @@ export const ProgressView: React.FC = () => {
         let suffix = '';
 
         if (activeMetric === 'e1rm') {
-          value = m.bestE1RM;
-          suffix = item.exercise.unit;
+          value =
+            m.bestE1RM !== null
+              ? convertWeight(m.bestE1RM, item.exercise.unit, displayUnit)
+              : null;
+          suffix = displayUnit;
         } else if (activeMetric === 'rpe') {
           value = m.avgRpe;
           suffix = '';
         } else {
-          value = useWeight ? m.maxWeight : m.totalReps;
+          value = useWeight
+            ? convertWeight(m.maxWeight, item.exercise.unit, displayUnit)
+            : m.totalReps;
           suffix = useWeight
-            ? item.exercise.unit
+            ? displayUnit
             : item.exercise.trackingType === 'time'
             ? 's'
             : 'r';
@@ -130,13 +145,13 @@ export const ProgressView: React.FC = () => {
           value,
           suffix,
           isWeight: useWeight,
-          unit: item.exercise.unit,
+          unit: displayUnit,
           trackingType: item.exercise.trackingType,
           avgRpe: m.avgRpe ?? undefined,
         };
       })
       .filter((pt): pt is ChartPoint => pt !== null);
-  }, [history, activeMetric]);
+  }, [history, activeMetric, displayUnit]);
 
   const kpis = useMemo(() => {
     if (history.length === 0) return null;
@@ -146,18 +161,24 @@ export const ProgressView: React.FC = () => {
       ex: h.exercise,
     }));
     const bestE1rm = Math.max(
-      ...allMetrics.map((x) => x.m.bestE1RM ?? 0),
+      ...allMetrics.map((x) =>
+        x.m.bestE1RM !== null
+          ? convertWeight(x.m.bestE1RM, x.ex.unit, displayUnit)
+          : 0
+      ),
       0
     );
     const bestWeight = Math.max(
-      ...allMetrics.map((x) => x.m.maxWeight),
+      ...allMetrics.map((x) =>
+        convertWeight(x.m.maxWeight, x.ex.unit, displayUnit)
+      ),
       0
     );
     const bestReps = Math.max(
       ...allMetrics.map((x) => x.m.totalReps),
       0
     );
-    const unit = history[0].exercise.unit;
+    const unit = displayUnit;
     const isTime = history[0].exercise.trackingType === 'time';
     const bestLabel =
       bestE1rm > 0
@@ -171,7 +192,17 @@ export const ProgressView: React.FC = () => {
       bestLabel,
       latestRpe: latest.avgRpe !== null ? `@${latest.avgRpe}` : '—',
     };
-  }, [history]);
+  }, [history, displayUnit]);
+
+  const handleCopyAiSummary = async () => {
+    const md = buildAiSummaryMarkdown(sessions, program);
+    const ok = await copyTextToClipboard(md);
+    showToast(
+      ok
+        ? 'Resumen copiado para pegar en tu IA'
+        : 'No se pudo copiar al portapapeles'
+    );
+  };
 
   const activeName =
     loggedExercises.find((e) => e.id === activeId)?.name ?? 'Ejercicio';
@@ -184,10 +215,73 @@ export const ProgressView: React.FC = () => {
         <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
           Evolución y RPE
         </p>
-        <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
-          Progreso y Volumen
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">
+            Progreso y Volumen
+          </h1>
+          <button
+            type="button"
+            onClick={handleCopyAiSummary}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Resumen IA
+          </button>
+        </div>
       </header>
+
+      {/* Weekly summary strip */}
+      <section className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-4">
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase text-slate-400">
+            Gym semana
+          </p>
+          <p className="tabular-nums text-sm font-bold text-indigo-700">
+            {weeklySummary.gymSessions}/{weeklySummary.targetSessions}
+          </p>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase text-slate-400">
+            Kendo / Tiempo
+          </p>
+          <p className="tabular-nums text-sm font-bold text-slate-800">
+            {weeklySummary.kendoSessions > 0
+              ? `${weeklySummary.kendoSessions} Kendo`
+              : '0 Kendo'}
+            {weeklySummary.totalMinutes > 0
+              ? ` · ${weeklySummary.totalMinutes}m`
+              : ''}
+          </p>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase text-slate-400">
+            RPE medio sem.
+          </p>
+          <p className="tabular-nums text-sm font-bold text-slate-800">
+            {weeklySummary.avgRpe !== null ? `@${weeklySummary.avgRpe}` : '—'}
+          </p>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <p className="text-[10px] font-semibold uppercase text-slate-400">
+            Dolor pies rec.
+          </p>
+          <p
+            className={`tabular-nums text-sm font-bold ${
+              !weeklySummary.latestFootPain
+                ? 'text-slate-400'
+                : weeklySummary.latestFootPain.value <= 2
+                ? 'text-emerald-700'
+                : weeklySummary.latestFootPain.value <= 4
+                ? 'text-amber-700'
+                : 'text-rose-700'
+            }`}
+          >
+            {weeklySummary.latestFootPain
+              ? `${weeklySummary.latestFootPain.value}/10`
+              : '—'}
+          </p>
+        </div>
+      </section>
 
       {/* Muscle volume distribution (7d / 30d) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">

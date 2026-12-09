@@ -195,6 +195,12 @@ export async function pullFromGitHub(config: GitHubSyncConfig): Promise<{
   return { exercises, program, sessions };
 }
 
+export interface PushScope {
+  exercises?: boolean;
+  program?: boolean;
+  months?: string[];
+}
+
 export async function pushToGitHub(
   config: GitHubSyncConfig,
   payload: {
@@ -202,22 +208,26 @@ export async function pushToGitHub(
     program: Program | null;
     sessions: WorkoutSession[];
   },
-  onlyMonths?: string[]
+  scope?: PushScope
 ): Promise<void> {
   if (!isGitHubConfigured(config)) {
     throw new Error('GitHub no está configurado.');
   }
 
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const pushExercises = scope === undefined ? true : Boolean(scope.exercises);
+  const pushProgram = scope === undefined ? true : Boolean(scope.program);
 
-  await putFile(
-    config,
-    'exercises.json',
-    JSON.stringify(payload.exercises, null, 2) + '\n',
-    `sync: update exercises (${stamp})`
-  );
+  if (pushExercises) {
+    await putFile(
+      config,
+      'exercises.json',
+      JSON.stringify(payload.exercises, null, 2) + '\n',
+      `sync: update exercises (${stamp})`
+    );
+  }
 
-  if (payload.program) {
+  if (pushProgram && payload.program) {
     await putFile(
       config,
       'program.json',
@@ -227,9 +237,8 @@ export async function pushToGitHub(
   }
 
   const byMonth = groupSessionsByMonth(payload.sessions);
-  const monthsToWrite = onlyMonths && onlyMonths.length > 0
-    ? onlyMonths
-    : Object.keys(byMonth);
+  const monthsToWrite =
+    scope === undefined ? Object.keys(byMonth) : scope.months ?? [];
 
   for (const month of monthsToWrite) {
     const list = byMonth[month] ?? [];
