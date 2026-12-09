@@ -1,0 +1,9 @@
+node_modules
+dist
+*.tsbuildinfo
+.DS_Store
+*.local
+public/seed-data/
+scripts/import-liftosaur.mjs
+scripts/import-exercise-images.mjs
+ESTADO_PROYECTO.md

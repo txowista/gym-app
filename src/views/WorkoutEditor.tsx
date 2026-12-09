@@ -1,0 +1,911 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  Check,
+  Clock,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  Exercise,
+  LoggedExercise,
+  LoggedSet,
+  WorkoutSession,
+} from '../types';
+import { useApp } from '../store/AppContext';
+import {
+  createInitialSetsForExercise,
+  formatDateShort,
+  getLastPerformanceForExercise,
+  uid,
+} from '../store/selectors';
+
+function formatPrevSetCell(
+  set: LoggedSet | undefined,
+  trackingType: 'reps' | 'time',
+  unilateral: boolean
+): string {
+  if (!set) return '—';
+  const rpeStr = set.rpe !== undefined ? ` @${set.rpe}` : '';
+  if (trackingType === 'time') {
+    if (unilateral) {
+      return `${set.secondsLeft ?? set.seconds ?? 0}|${set.secondsRight ?? set.seconds ?? 0}s${rpeStr}`;
+    }
+    return `${set.seconds ?? 0}s${rpeStr}`;
+  }
+  const repPart = unilateral
+    ? `${set.repsLeft ?? set.reps ?? 0}|${set.repsRight ?? set.reps ?? 0}`
+    : `${set.reps ?? 0}`;
+  return set.weight !== 0
+    ? `${set.weight}×${repPart}${rpeStr}`
+    : `${repPart}r${rpeStr}`;
+}
+import { ExercisePickerModal } from '../components/ExercisePickerModal';
+import { RpePickerModal, rpeBadgeClass } from '../components/RpePicker';
+import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
+import { ExerciseDetailModal } from '../components/ExerciseDetailModal';
+import { ExerciseThumbnailStrip } from '../components/ExerciseThumbnailStrip';
+
+interface WorkoutEditorProps {
+  initialSession: WorkoutSession;
+  isEditingExisting: boolean;
+  onCancel: () => void;
+  onSaved: () => void;
+}
+
+export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
+  initialSession,
+  isEditingExisting,
+  onCancel,
+  onSaved,
+}) => {
+  const { exercises, sessions, upsertSession, upsertExercise, setDraftSession, showToast } =
+    useApp();
+
+  const [session, setSession] = useState<WorkoutSession>(initialSession);
+  const [saving, setSaving] = useState(false);
+  const [addingExercise, setAddingExercise] = useState(false);
+  const [substitutingIndex, setSubstitutingIndex] = useState<number | null>(null);
+  const [rpeTarget, setRpeTarget] = useState<{ exIdx: number; setIdx: number } | null>(null);
+  const [confirmDeleteExIdx, setConfirmDeleteExIdx] = useState<number | null>(null);
+  const [detailExercise, setDetailExercise] = useState<Exercise | null>(null);
+  const [activeExId, setActiveExId] = useState<string | undefined>(
+    () => initialSession.exercises[0]?.id
+  );
+
+  const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
+
+  const updateSession = (updater: (prev: WorkoutSession) => WorkoutSession) => {
+    setSession((prev) => {
+      const next = updater(prev);
+      if (!isEditingExisting) {
+        setDraftSession(next);
+      }
+      return next;
+    });
+  };
+
+  const handleAddExercise = (exDef: Exercise) => {
+    const lastPerf = getLastPerformanceForExercise(
+      sessions,
+      exDef.id,
+      isEditingExisting ? session.id : undefined
+    );
+    const init = createInitialSetsForExercise(exDef, lastPerf);
+    const newEx: LoggedExercise = {
+      id: uid('lex'),
+      exerciseId: exDef.id,
+      exerciseName: exDef.name,
+      unit: init.unit,
+      trackingType: init.trackingType,
+      unilateral: init.unilateral,
+      sets: init.sets,
+    };
+    updateSession((prev) => ({
+      ...prev,
+      exercises: [...prev.exercises, newEx],
+    }));
+  };
+
+  const handleSubstituteExercise = (exIdx: number, exDef: Exercise) => {
+    const lastPerf = getLastPerformanceForExercise(
+      sessions,
+      exDef.id,
+      isEditingExisting ? session.id : undefined
+    );
+    const init = createInitialSetsForExercise(exDef, lastPerf);
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((item, idx) =>
+        idx === exIdx
+          ? {
+              ...item,
+              exerciseId: exDef.id,
+              exerciseName: exDef.name,
+              unit: init.unit,
+              trackingType: init.trackingType,
+              unilateral: init.unilateral,
+              sets: init.sets,
+            }
+          : item
+      ),
+    }));
+  };
+
+  const moveExercise = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= session.exercises.length) return;
+    updateSession((prev) => {
+      const arr = [...prev.exercises];
+      const [item] = arr.splice(idx, 1);
+      arr.splice(target, 0, item);
+      return { ...prev, exercises: arr };
+    });
+  };
+
+  const deleteExercise = (idx: number) => {
+    setConfirmDeleteExIdx(null);
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.filter((_, i) => i !== idx),
+    }));
+  };
+
+  const toggleMode = (
+    exIdx: number,
+    mode: 'unit' | 'tracking' | 'unilateral'
+  ) => {
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, idx) => {
+        if (idx !== exIdx) return ex;
+        if (mode === 'unit') {
+          return { ...ex, unit: ex.unit === 'kg' ? 'lb' : 'kg' };
+        }
+        if (mode === 'tracking') {
+          const nextTracking = ex.trackingType === 'reps' ? 'time' : 'reps';
+          return {
+            ...ex,
+            trackingType: nextTracking,
+            sets: ex.sets.map((s) => {
+              if (nextTracking === 'time') {
+                return {
+                  ...s,
+                  seconds: s.seconds ?? 30,
+                  secondsLeft: ex.unilateral ? s.secondsLeft ?? 30 : s.secondsLeft,
+                  secondsRight: ex.unilateral ? s.secondsRight ?? 30 : s.secondsRight,
+                };
+              }
+              return {
+                ...s,
+                reps: s.reps ?? 8,
+                repsLeft: ex.unilateral ? s.repsLeft ?? 8 : s.repsLeft,
+                repsRight: ex.unilateral ? s.repsRight ?? 8 : s.repsRight,
+              };
+            }),
+          };
+        }
+        // unilateral toggle
+        const nextUni = !ex.unilateral;
+        return {
+          ...ex,
+          unilateral: nextUni,
+          sets: ex.sets.map((s) => {
+            if (nextUni) {
+              return ex.trackingType === 'time'
+                ? {
+                    ...s,
+                    secondsLeft: s.secondsLeft ?? s.seconds ?? 30,
+                    secondsRight: s.secondsRight ?? s.seconds ?? 30,
+                  }
+                : {
+                    ...s,
+                    repsLeft: s.repsLeft ?? s.reps ?? 8,
+                    repsRight: s.repsRight ?? s.reps ?? 8,
+                  };
+            }
+            return ex.trackingType === 'time'
+              ? { ...s, seconds: s.seconds ?? s.secondsLeft ?? 30 }
+              : { ...s, reps: s.reps ?? s.repsLeft ?? 8 };
+          }),
+        };
+      }),
+    }));
+  };
+
+  const updateSet = (
+    exIdx: number,
+    setIdx: number,
+    patch: Partial<LoggedSet>
+  ) => {
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx
+          ? {
+              ...ex,
+              sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, ...patch } : s)),
+            }
+          : ex
+      ),
+    }));
+  };
+
+  const addSet = (exIdx: number) => {
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        const newSet: LoggedSet = last
+          ? { ...last, id: uid('set'), warmup: false }
+          : {
+              id: uid('set'),
+              weight: 0,
+              ...(ex.trackingType === 'time'
+                ? ex.unilateral
+                  ? { secondsLeft: 30, secondsRight: 30 }
+                  : { seconds: 30 }
+                : ex.unilateral
+                ? { repsLeft: 8, repsRight: 8 }
+                : { reps: 8 }),
+            };
+        return { ...ex, sets: [...ex.sets, newSet] };
+      }),
+    }));
+  };
+
+  const deleteSet = (exIdx: number, setIdx: number) => {
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx
+          ? { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) }
+          : ex
+      ),
+    }));
+  };
+
+  const handleSave = async () => {
+    if (session.exercises.length === 0) {
+      showToast('Añade al menos un ejercicio');
+      return;
+    }
+    setSaving(true);
+    try {
+      await upsertSession(session);
+      if (!isEditingExisting) {
+        setDraftSession(null);
+      }
+      showToast('Entrenamiento guardado');
+      onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const parseNum = (val: string): number => {
+    if (val === '' || val === '-') return 0;
+    const n = Number(val.replace(',', '.'));
+    return Number.isNaN(n) ? 0 : n;
+  };
+
+  const activeRpeSet =
+    rpeTarget !== null
+      ? session.exercises[rpeTarget.exIdx]?.sets[rpeTarget.setIdx]
+      : undefined;
+
+  const durationMinutes =
+    session.durationSeconds !== undefined && session.durationSeconds > 0
+      ? Math.round(session.durationSeconds / 60)
+      : '';
+
+  const setDurationMinutes = (mins: number | undefined) => {
+    updateSession((prev) => ({
+      ...prev,
+      durationSeconds: mins && mins > 0 ? Math.round(mins * 60) : undefined,
+    }));
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 pb-28">
+      {/* Top session metadata */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h1 className="text-base font-bold text-slate-900">
+            {isEditingExisting ? 'Editar entrenamiento' : 'Registrar entrenamiento'}
+          </h1>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-xl px-2.5 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+          >
+            Salir
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Fecha
+            </label>
+            <input
+              type="date"
+              value={session.date}
+              onChange={(e) =>
+                updateSession((prev) => ({ ...prev, date: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Sesión / Día
+            </label>
+            <input
+              type="text"
+              value={session.dayName}
+              onChange={(e) =>
+                updateSession((prev) => ({ ...prev, dayName: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <Clock className="h-3 w-3" />
+              Duración (min)
+            </label>
+            <input
+              type="number"
+              min="0"
+              inputMode="numeric"
+              placeholder="Ej. 45"
+              value={durationMinutes}
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                if (!raw) {
+                  setDurationMinutes(undefined);
+                } else {
+                  const n = Number(raw);
+                  if (!Number.isNaN(n)) setDurationMinutes(n);
+                }
+              }}
+              className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Quick duration chips */}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-slate-400">Duración rápida:</span>
+          {[30, 40, 45, 50, 60].map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setDurationMinutes(m)}
+              className={`tabular-nums rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                durationMinutes === m
+                  ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {m}m
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5">
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Nota general de la sesión
+          </label>
+          <textarea
+            rows={2}
+            value={session.note ?? ''}
+            onChange={(e) =>
+              updateSession((prev) => ({
+                ...prev,
+                note: e.target.value || undefined,
+              }))
+            }
+            placeholder="Sensaciones generales, Kendo, sueño, ajustes del día..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {/* Sticky horizontal thumbnail strip */}
+      {session.exercises.length > 0 && (
+        <div className="sticky top-2 z-20 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 shadow-xs backdrop-blur-sm">
+          <ExerciseThumbnailStrip
+            items={session.exercises.map((ex) => {
+              const workSets = ex.sets.filter((s) => !s.warmup);
+              const totalWork = workSets.length > 0 ? workSets.length : ex.sets.length;
+              const filled = (workSets.length > 0 ? workSets : ex.sets).filter(
+                (s) =>
+                  s.rpe !== undefined ||
+                  s.weight > 0 ||
+                  (s.reps ?? 0) > 0 ||
+                  (s.repsLeft ?? 0) > 0 ||
+                  (s.seconds ?? 0) > 0 ||
+                  (s.secondsLeft ?? 0) > 0
+              ).length;
+              return {
+                id: ex.id,
+                exercise: exMap.get(ex.exerciseId),
+                fallbackId: ex.exerciseId,
+                fallbackName: ex.exerciseName,
+                badgeText: `${filled}/${totalWork}`,
+                superset: ex.superset,
+              };
+            })}
+            activeId={activeExId}
+            onSelect={(id) => {
+              setActiveExId(id);
+              document
+                .getElementById(`editor-ex-${id}`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
+        </div>
+      )}
+
+      {/* Exercise cards */}
+      <div className="space-y-3">
+        {session.exercises.map((ex, exIdx) => {
+          const lastPerf = getLastPerformanceForExercise(
+            sessions,
+            ex.exerciseId,
+            isEditingExisting ? session.id : undefined
+          );
+          const isTime = ex.trackingType === 'time';
+
+          return (
+            <section
+              key={ex.id}
+              id={`editor-ex-${ex.id}`}
+              onFocus={() => setActiveExId(ex.id)}
+              className={`scroll-mt-24 rounded-2xl border bg-white p-3.5 shadow-xs transition ${
+                activeExId === ex.id
+                  ? 'border-indigo-300 ring-1 ring-indigo-100'
+                  : 'border-slate-200'
+              }`}
+            >
+              {/* Card header */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <ExerciseThumbnail
+                    exercise={exMap.get(ex.exerciseId)}
+                    fallbackId={ex.exerciseId}
+                    fallbackName={ex.exerciseName}
+                    size="sm"
+                    onClick={() => {
+                      const def = exMap.get(ex.exerciseId) ?? {
+                        id: ex.exerciseId,
+                        name: ex.exerciseName,
+                        defaultUnit: ex.unit,
+                        trackingType: ex.trackingType,
+                        unilateral: ex.unilateral,
+                      };
+                      setDetailExercise(def);
+                    }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ex.superset && (
+                        <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                          SS {ex.superset}
+                        </span>
+                      )}
+                      {ex.targetSummary && (
+                        <span className="tabular-nums text-[11px] font-medium text-slate-500">
+                          Obj: {ex.targetSummary}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="mt-0.5 text-[15px] font-bold text-slate-900">
+                      {ex.exerciseName}
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    title="Mover arriba"
+                    disabled={exIdx === 0}
+                    onClick={() => moveExercise(exIdx, -1)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Mover abajo"
+                    disabled={exIdx === session.exercises.length - 1}
+                    onClick={() => moveExercise(exIdx, 1)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Sustituir ejercicio"
+                    onClick={() => setSubstitutingIndex(exIdx)}
+                    className="rounded-lg p-1.5 text-indigo-600 hover:bg-indigo-50"
+                  >
+                    <ArrowLeftRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Borrar ejercicio"
+                    onClick={() =>
+                      setConfirmDeleteExIdx(
+                        confirmDeleteExIdx === exIdx ? null : exIdx
+                      )
+                    }
+                    className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {confirmDeleteExIdx === exIdx && (
+                <div className="mt-2 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                  <span>¿Quitar este ejercicio de la sesión?</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteExIdx(null)}
+                      className="rounded-lg bg-white px-2.5 py-1 font-medium text-slate-700"
+                    >
+                      No
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteExercise(exIdx)}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Quick mode pills */}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleMode(exIdx, 'unit')}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Unidad: {ex.unit}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleMode(exIdx, 'tracking')}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {isTime ? 'Tiempo (s)' : 'Repeticiones'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleMode(exIdx, 'unilateral')}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {ex.unilateral ? 'Unilateral (I | D)' : 'Bilateral'}
+                </button>
+              </div>
+
+              {/* Last time note */}
+              {lastPerf && (
+                <div className="mt-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                  <span className="font-semibold text-slate-700">
+                    Última vez: {formatDateShort(lastPerf.date)}
+                  </span>
+                  <span className="ml-1.5 text-slate-400">
+                    (toca &ldquo;Anterior&rdquo; para copiar serie)
+                  </span>
+                  {lastPerf.exercise.note && (
+                    <p className="mt-1 text-amber-800">Nota anterior: {lastPerf.exercise.note}</p>
+                  )}
+                </div>
+              )}
+
+              {/* Sets table with Anterior column */}
+              {(() => {
+                const prevWorkSets = lastPerf
+                  ? lastPerf.exercise.sets.filter((ps) => !ps.warmup)
+                  : [];
+                const prevFallback =
+                  lastPerf && prevWorkSets.length === 0
+                    ? lastPerf.exercise.sets
+                    : prevWorkSets;
+                let workIdxCounter = 0;
+
+                return (
+                  <div className="mt-3 space-y-1.5">
+                    <div className="grid grid-cols-[30px_minmax(64px,0.9fr)_minmax(56px,0.85fr)_minmax(66px,1.05fr)_52px_26px] items-center gap-1 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:gap-1.5">
+                      <span>Set</span>
+                      <span className="text-center">Anterior</span>
+                      <span className="text-center">Peso ({ex.unit})</span>
+                      <span className="text-center">
+                        {isTime
+                          ? ex.unilateral
+                            ? 'Seg I|D'
+                            : 'Seg'
+                          : ex.unilateral
+                          ? 'Reps I|D'
+                          : 'Reps'}
+                      </span>
+                      <span className="text-center">RPE</span>
+                      <span />
+                    </div>
+
+                    {ex.sets.map((s, setIdx) => {
+                      const prevMatch = s.warmup
+                        ? undefined
+                        : prevFallback[workIdxCounter++];
+                      const prevLabel = formatPrevSetCell(
+                        prevMatch,
+                        lastPerf?.exercise.trackingType ?? ex.trackingType,
+                        lastPerf?.exercise.unilateral ?? ex.unilateral
+                      );
+
+                      return (
+                        <div
+                          key={s.id}
+                          className={`grid grid-cols-[30px_minmax(64px,0.9fr)_minmax(56px,0.85fr)_minmax(66px,1.05fr)_52px_26px] items-center gap-1 rounded-xl px-0.5 py-1 sm:gap-1.5 ${
+                            s.warmup ? 'bg-amber-50/70' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            title="Toca para marcar/desmarcar calentamiento (W)"
+                            onClick={() =>
+                              updateSet(exIdx, setIdx, { warmup: !s.warmup })
+                            }
+                            className={`tabular-nums flex h-10 w-[30px] items-center justify-center rounded-xl border text-xs font-bold transition ${
+                              s.warmup
+                                ? 'border-amber-300 bg-amber-100 text-amber-800'
+                                : 'border-slate-200 bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            {s.warmup ? 'W' : setIdx + 1}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!prevMatch}
+                            title={
+                              prevMatch
+                                ? 'Copiar esta serie anterior'
+                                : 'Sin serie previa'
+                            }
+                            onClick={() => {
+                              if (!prevMatch) return;
+                              updateSet(exIdx, setIdx, {
+                                weight: prevMatch.weight,
+                                reps: prevMatch.reps,
+                                repsLeft: prevMatch.repsLeft,
+                                repsRight: prevMatch.repsRight,
+                                seconds: prevMatch.seconds,
+                                secondsLeft: prevMatch.secondsLeft,
+                                secondsRight: prevMatch.secondsRight,
+                                rpe: prevMatch.rpe,
+                              });
+                            }}
+                            className={`tabular-nums h-10 truncate rounded-xl px-1 text-center text-[11px] font-medium transition ${
+                              prevMatch
+                                ? 'bg-slate-50 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {prevLabel}
+                          </button>
+
+                          <input
+                            type="number"
+                            step="any"
+                            inputMode="decimal"
+                            value={s.weight}
+                            onChange={(e) =>
+                              updateSet(exIdx, setIdx, {
+                                weight: parseNum(e.target.value),
+                              })
+                            }
+                            className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-1.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+
+                          {ex.unilateral ? (
+                            <div className="grid grid-cols-2 gap-1">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={
+                                  isTime ? s.secondsLeft ?? 0 : s.repsLeft ?? 0
+                                }
+                                onChange={(e) =>
+                                  updateSet(
+                                    exIdx,
+                                    setIdx,
+                                    isTime
+                                      ? { secondsLeft: parseNum(e.target.value) }
+                                      : { repsLeft: parseNum(e.target.value) }
+                                  )
+                                }
+                                className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-0.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                              />
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={
+                                  isTime ? s.secondsRight ?? 0 : s.repsRight ?? 0
+                                }
+                                onChange={(e) =>
+                                  updateSet(
+                                    exIdx,
+                                    setIdx,
+                                    isTime
+                                      ? { secondsRight: parseNum(e.target.value) }
+                                      : { repsRight: parseNum(e.target.value) }
+                                  )
+                                }
+                                className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-0.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                          ) : (
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              value={isTime ? s.seconds ?? 0 : s.reps ?? 0}
+                              onChange={(e) =>
+                                updateSet(
+                                  exIdx,
+                                  setIdx,
+                                  isTime
+                                    ? { seconds: parseNum(e.target.value) }
+                                    : { reps: parseNum(e.target.value) }
+                                )
+                              }
+                              className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-1.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setRpeTarget({ exIdx, setIdx })}
+                            className={`tabular-nums h-10 w-full rounded-xl border text-xs font-bold transition ${rpeBadgeClass(
+                              s.rpe
+                            )}`}
+                          >
+                            {s.rpe !== undefined ? `@${s.rpe}` : 'RPE'}
+                          </button>
+
+                          <button
+                            type="button"
+                            title="Borrar serie"
+                            onClick={() => deleteSet(exIdx, setIdx)}
+                            className="flex h-10 w-6 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <button
+                type="button"
+                onClick={() => addSet(exIdx)}
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-semibold text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Añadir serie
+              </button>
+
+              {/* Exercise note */}
+              <div className="mt-2.5">
+                <textarea
+                  rows={1}
+                  value={ex.note ?? ''}
+                  onChange={(e) =>
+                    updateSession((prev) => ({
+                      ...prev,
+                      exercises: prev.exercises.map((item, i) =>
+                        i === exIdx
+                          ? { ...item, note: e.target.value || undefined }
+                          : item
+                      ),
+                    }))
+                  }
+                  placeholder="Nota del ejercicio (cadencia, sensaciones, molestias...)"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Add exercise button */}
+      <button
+        type="button"
+        onClick={() => setAddingExercise(true)}
+        className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-indigo-300 bg-indigo-50/40 py-3.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+      >
+        <Plus className="h-4 w-4" />
+        Añadir ejercicio al entrenamiento
+      </button>
+
+      {/* Sticky save bar */}
+      <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-sm md:left-64">
+        <div className="mx-auto flex max-w-2xl items-center gap-2.5 px-4 py-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="flex-1 rounded-xl border border-slate-200 bg-white py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="flex-[2] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+          >
+            <Check className="h-4 w-4" />
+            {saving ? 'Guardando...' : 'Guardar entrenamiento'}
+          </button>
+        </div>
+      </div>
+
+      {addingExercise && (
+        <ExercisePickerModal
+          title="Añadir ejercicio"
+          exercises={exercises}
+          onSelect={handleAddExercise}
+          onCreateExercise={upsertExercise}
+          onClose={() => setAddingExercise(false)}
+        />
+      )}
+
+      {substitutingIndex !== null && (
+        <ExercisePickerModal
+          title="Sustituir por otro ejercicio"
+          exercises={exercises}
+          selectedId={session.exercises[substitutingIndex]?.exerciseId}
+          suggestedIds={
+            exMap.has(session.exercises[substitutingIndex]?.exerciseId)
+              ? [session.exercises[substitutingIndex].exerciseId]
+              : []
+          }
+          onSelect={(ex) => handleSubstituteExercise(substitutingIndex, ex)}
+          onCreateExercise={upsertExercise}
+          onClose={() => setSubstitutingIndex(null)}
+        />
+      )}
+
+      {rpeTarget !== null && (
+        <RpePickerModal
+          value={activeRpeSet?.rpe}
+          onSelect={(rpe) => updateSet(rpeTarget.exIdx, rpeTarget.setIdx, { rpe })}
+          onClose={() => setRpeTarget(null)}
+        />
+      )}
+
+      {detailExercise && (
+        <ExerciseDetailModal
+          exercise={exMap.get(detailExercise.id) ?? detailExercise}
+          onClose={() => setDetailExercise(null)}
+        />
+      )}
+    </div>
+  );
+};
