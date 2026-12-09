@@ -1,4 +1,4 @@
-import type { Exercise, MuscleGroup } from '../types';
+import type { EquipmentType, Exercise, MuscleGroup } from '../types';
 
 export const MUSCLE_GROUPS: { id: MuscleGroup; label: string }[] = [
   { id: 'chest', label: 'Pecho' },
@@ -13,6 +13,152 @@ export const MUSCLE_GROUPS: { id: MuscleGroup; label: string }[] = [
   { id: 'glutes', label: 'Glúteos' },
   { id: 'calves', label: 'Gemelos' },
 ];
+
+export const EQUIPMENT_OPTIONS: { id: EquipmentType; label: string }[] = [
+  { id: 'barbell', label: 'Barra' },
+  { id: 'dumbbell', label: 'Mancuerna' },
+  { id: 'cable', label: 'Polea' },
+  { id: 'machine', label: 'Máquina' },
+  { id: 'kettlebell', label: 'Kettlebell' },
+  { id: 'suspension', label: 'TRX / Anillas' },
+  { id: 'bodyweight', label: 'Peso corporal' },
+  { id: 'band', label: 'Banda' },
+  { id: 'other', label: 'Otro' },
+];
+
+export function getEquipmentLabel(eq: EquipmentType): string {
+  return EQUIPMENT_OPTIONS.find((e) => e.id === eq)?.label ?? eq;
+}
+
+export function normalizeSearch(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function inferEquipment(
+  exercise: Pick<Exercise, 'id' | 'name' | 'equipment'>
+): EquipmentType {
+  if (exercise.equipment) return exercise.equipment;
+  const text = normalizeSearch(`${exercise.id} ${exercise.name}`);
+
+  if (
+    text.includes('trx') ||
+    text.includes('suspension') ||
+    text.includes('ring') ||
+    text.includes('anilla')
+  ) {
+    return 'suspension';
+  }
+  if (text.includes('kettlebell') || text.includes('kb ')) {
+    return 'kettlebell';
+  }
+  if (
+    text.includes('polea') ||
+    text.includes('cable') ||
+    text.includes('face pull') ||
+    text.includes('pallof') ||
+    text.includes('triceps pushdown') ||
+    text.includes('triceps-pushdown') ||
+    text.includes('jalon')
+  ) {
+    return 'cable';
+  }
+  if (
+    text.includes('palancas') ||
+    text.includes('machine') ||
+    text.includes('maquina') ||
+    text.includes('leg press') ||
+    text.includes('hack squat') ||
+    text.includes('leg extension') ||
+    text.includes('leg curl') ||
+    text.includes('curl femoral') ||
+    text.includes('hip abductor') ||
+    text.includes('abductor') ||
+    text.includes('pendulum') ||
+    text.includes('seated calf')
+  ) {
+    return 'machine';
+  }
+  if (
+    text.includes('barbell') ||
+    text.includes('barra') ||
+    text.includes('jm press') ||
+    text.includes('snatch') ||
+    text.includes('landmine') ||
+    text.includes('hip thrust')
+  ) {
+    return 'barbell';
+  }
+  if (
+    text.includes('dumbbell') ||
+    text.includes('mancuerna') ||
+    text.includes('one arm row') ||
+    text.includes('one-arm') ||
+    text.includes('bulgarian')
+  ) {
+    return 'dumbbell';
+  }
+  if (text.includes('band') || text.includes('goma') || text.includes('banda')) {
+    return 'band';
+  }
+  if (
+    text.includes('bodyweight') ||
+    text.includes('plank') ||
+    text.includes('plancha') ||
+    text.includes('push up') ||
+    text.includes('push-up') ||
+    text.includes('flexion') ||
+    text.includes('chin up') ||
+    text.includes('chin-up') ||
+    text.includes('pull up') ||
+    text.includes('pull-up') ||
+    text.includes('dominada') ||
+    text.includes('bridge') ||
+    text.includes('step up') ||
+    text.includes('step-up') ||
+    text.includes('split squat') ||
+    text.includes('box jump') ||
+    text.includes('copenhagen') ||
+    text.includes('stir the pot')
+  ) {
+    return 'bodyweight';
+  }
+  if (
+    text.includes('trineo') ||
+    text.includes('sled') ||
+    text.includes('farmer') ||
+    text.includes('ball slam') ||
+    text.includes('ab wheel')
+  ) {
+    return 'other';
+  }
+  return 'other';
+}
+
+export function matchesExerciseSearch(
+  exercise: Exercise,
+  normalizedQuery: string
+): boolean {
+  if (!normalizedQuery) return true;
+  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const muscleLabel = getMuscleGroupLabel(inferMuscleGroup(exercise));
+  const equipmentLabel = getEquipmentLabel(inferEquipment(exercise));
+  const haystack = normalizeSearch(
+    [
+      exercise.name,
+      ...(exercise.aliases ?? []),
+      muscleLabel,
+      equipmentLabel,
+    ].join(' ')
+  );
+
+  return tokens.every((tok) => haystack.includes(tok));
+}
 
 const STANDARD_EXERCISE_MUSCLES: Record<string, MuscleGroup> = {
   'ab-wheel': 'abs',

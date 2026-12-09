@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Equal,
+  Pin,
   Plus,
   Trash2,
   X,
@@ -83,12 +84,27 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   const [substitutingIndex, setSubstitutingIndex] = useState<number | null>(null);
   const [rpeTarget, setRpeTarget] = useState<{ exIdx: number; setIdx: number } | null>(null);
   const [confirmDeleteExIdx, setConfirmDeleteExIdx] = useState<number | null>(null);
-  const [detailExercise, setDetailExercise] = useState<Exercise | null>(null);
+  const [detailTarget, setDetailTarget] = useState<{
+    exercise: Exercise;
+    slotNote?: string;
+  } | null>(null);
   const [activeExId, setActiveExId] = useState<string | undefined>(
     () => initialSession.exercises[0]?.id
   );
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
+  const slotById = useMemo(() => {
+    const map = new Map<string, ProgramSlot>();
+    if (!program) return map;
+    for (const w of program.weeks) {
+      for (const d of w.days) {
+        for (const sl of d.slots) {
+          map.set(sl.id, sl);
+        }
+      }
+    }
+    return map;
+  }, [program]);
 
   const updateSession = (updater: (prev: WorkoutSession) => WorkoutSession) => {
     setSession((prev) => {
@@ -713,7 +729,10 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                         trackingType: ex.trackingType,
                         unilateral: ex.unilateral,
                       };
-                      setDetailExercise(def);
+                      setDetailTarget({
+                        exercise: def,
+                        slotNote: ex.slotId ? slotById.get(ex.slotId)?.note : undefined,
+                      });
                     }}
                   />
                   <div className="min-w-0 flex-1">
@@ -823,6 +842,13 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                   {ex.unilateral ? 'Unilateral (I | D)' : 'Bilateral'}
                 </button>
               </div>
+
+              {exMap.get(ex.exerciseId)?.pinnedNote && (
+                <div className="mt-2 flex items-start gap-1.5 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-2.5 py-1.5 text-[11px] text-indigo-900">
+                  <Pin className="mt-0.5 h-3 w-3 shrink-0 text-indigo-600" />
+                  <span>{exMap.get(ex.exerciseId)?.pinnedNote}</span>
+                </div>
+              )}
 
               {/* Last time note & quick fill actions */}
               {(lastPerf || ex.sets.filter((s) => !s.warmup).length > 1) && (
@@ -1144,10 +1170,11 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
         />
       )}
 
-      {detailExercise && (
+      {detailTarget && (
         <ExerciseDetailModal
-          exercise={exMap.get(detailExercise.id) ?? detailExercise}
-          onClose={() => setDetailExercise(null)}
+          exercise={exMap.get(detailTarget.exercise.id) ?? detailTarget.exercise}
+          slotNote={detailTarget.slotNote}
+          onClose={() => setDetailTarget(null)}
         />
       )}
     </div>

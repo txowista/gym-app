@@ -7,23 +7,37 @@ import {
   Download,
   Eye,
   EyeOff,
+  Pin,
   Plus,
   RotateCcw,
   Search,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { Exercise, MuscleGroup, TrackingType, WeightUnit } from '../types';
+import type {
+  EquipmentType,
+  Exercise,
+  MuscleGroup,
+  TrackingType,
+  WeightUnit,
+} from '../types';
 import { useApp } from '../store/AppContext';
 import { formatSlotTarget, slugify } from '../store/selectors';
 import { testGitHubConnection } from '../sync/github';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
+import { ExerciseDetailModal } from '../components/ExerciseDetailModal';
 import {
   compressImageFile,
+  EQUIPMENT_OPTIONS,
+  getEquipmentLabel,
   getMuscleGroupLabel,
+  inferEquipment,
   inferMuscleGroup,
+  matchesExerciseSearch,
   MUSCLE_GROUPS,
+  normalizeSearch,
 } from '../utils/exerciseVisuals';
+import { splitUserAndCatalogExercises } from '../data/exerciseCatalog';
 
 type SubTab = 'program' | 'exercises' | 'sync';
 
@@ -54,7 +68,11 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
   const [selectedWeek, setSelectedWeek] = useState(1);
 
   // Exercises state
+  const [exScope, setExScope] = useState<'mine' | 'catalog'>('mine');
   const [exQuery, setExQuery] = useState('');
+  const [exMuscleFilter, setExMuscleFilter] = useState<MuscleGroup | null>(null);
+  const [exEquipmentFilter, setExEquipmentFilter] = useState<EquipmentType | null>(null);
+  const [catalogDetailEx, setCatalogDetailEx] = useState<Exercise | null>(null);
   const [editingEx, setEditingEx] = useState<Exercise | null>(null);
   const [creatingEx, setCreatingEx] = useState(false);
   const [formName, setFormName] = useState('');
@@ -62,6 +80,8 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
   const [formTracking, setFormTracking] = useState<TrackingType>('reps');
   const [formUni, setFormUni] = useState(false);
   const [formMuscle, setFormMuscle] = useState<MuscleGroup>('back');
+  const [formEquipment, setFormEquipment] = useState<EquipmentType>('barbell');
+  const [formPinnedNote, setFormPinnedNote] = useState('');
   const [formImageUrl, setFormImageUrl] = useState<string>('');
 
   // Sync form state
@@ -77,11 +97,20 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
+  const { userExercises, catalogOnly } = useMemo(
+    () => splitUserAndCatalogExercises(exercises),
+    [exercises]
+  );
+
   const filteredExercises = useMemo(() => {
-    const q = exQuery.trim().toLowerCase();
-    if (!q) return exercises;
-    return exercises.filter((e) => e.name.toLowerCase().includes(q));
-  }, [exercises, exQuery]);
+    const source = exScope === 'mine' ? userExercises : catalogOnly;
+    const normQ = normalizeSearch(exQuery);
+    return source.filter((e) => {
+      if (exMuscleFilter && inferMuscleGroup(e) !== exMuscleFilter) return false;
+      if (exEquipmentFilter && inferEquipment(e) !== exEquipmentFilter) return false;
+      return matchesExerciseSearch(e, normQ);
+    });
+  }, [exScope, userExercises, catalogOnly, exQuery, exMuscleFilter, exEquipmentFilter]);
 
   const openCreateEx = () => {
     setEditingEx(null);
@@ -91,6 +120,8 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
     setFormTracking('reps');
     setFormUni(false);
     setFormMuscle('back');
+    setFormEquipment('barbell');
+    setFormPinnedNote('');
     setFormImageUrl('');
   };
 
@@ -102,7 +133,27 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
     setFormTracking(ex.trackingType);
     setFormUni(ex.unilateral);
     setFormMuscle(inferMuscleGroup(ex));
+    setFormEquipment(inferEquipment(ex));
+    setFormPinnedNote(ex.pinnedNote ?? '');
     setFormImageUrl(ex.imageUrl ?? '');
+  };
+
+  const handleAddFromCatalog = async (catEx: Exercise) => {
+    await upsertExercise({
+      id: catEx.id,
+      name: catEx.name,
+      defaultUnit: catEx.defaultUnit,
+      trackingType: catEx.trackingType,
+      unilateral: catEx.unilateral,
+      muscleGroup: catEx.muscleGroup,
+      equipment: catEx.equipment,
+      aliases: catEx.aliases,
+      imageUrl: catEx.imageUrl,
+      targetMuscles: catEx.targetMuscles,
+      synergistMuscles: catEx.synergistMuscles,
+      instructions: catEx.instructions,
+    });
+    showToast(`${catEx.name} añadido a tus ejercicios`);
   };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,6 +175,7 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
     const clean = formName.trim();
     if (!clean) return;
     const cleanImg = formImageUrl.trim() || undefined;
+    const cleanPinned = formPinnedNote.trim() || undefined;
     if (editingEx) {
       await upsertExercise({
         ...editingEx,
@@ -132,6 +184,8 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
         trackingType: formTracking,
         unilateral: formUni,
         muscleGroup: formMuscle,
+        equipment: formEquipment,
+        pinnedNote: cleanPinned,
         imageUrl: cleanImg,
       });
       showToast('Ejercicio actualizado');
@@ -146,6 +200,8 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
         trackingType: formTracking,
         unilateral: formUni,
         muscleGroup: formMuscle,
+        equipment: formEquipment,
+        pinnedNote: cleanPinned,
         imageUrl: cleanImg,
       });
       showToast('Ejercicio creado');
@@ -380,6 +436,32 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
       {/* SubTab 2: Exercises */}
       {subTab === 'exercises' && (
         <div className="space-y-3">
+          {/* Scope switcher: Mine vs Base Catalog */}
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setExScope('mine')}
+              className={`rounded-xl py-2 text-xs font-semibold transition ${
+                exScope === 'mine'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Mis ejercicios ({userExercises.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setExScope('catalog')}
+              className={`rounded-xl py-2 text-xs font-semibold transition ${
+                exScope === 'catalog'
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Catálogo base ({catalogOnly.length})
+            </button>
+          </div>
+
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -387,7 +469,7 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
                 type="text"
                 value={exQuery}
                 onChange={(e) => setExQuery(e.target.value)}
-                placeholder="Buscar ejercicio..."
+                placeholder="Buscar (nombre, inglés, músculo, equipo...)"
                 className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 shadow-xs focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -399,6 +481,70 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
               <Plus className="h-4 w-4" />
               Nuevo
             </button>
+          </div>
+
+          {/* Filter chips */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setExMuscleFilter(null)}
+                className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                  exMuscleFilter === null
+                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                Todos
+              </button>
+              {MUSCLE_GROUPS.map((m) => {
+                const active = exMuscleFilter === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setExMuscleFilter(active ? null : m.id)}
+                    className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setExEquipmentFilter(null)}
+                className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                  exEquipmentFilter === null
+                    ? 'border-slate-800 bg-slate-800 text-white'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                Todo equipo
+              </button>
+              {EQUIPMENT_OPTIONS.map((eq) => {
+                const active = exEquipmentFilter === eq.id;
+                return (
+                  <button
+                    key={eq.id}
+                    type="button"
+                    onClick={() => setExEquipmentFilter(active ? null : eq.id)}
+                    className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'border-slate-800 bg-slate-800 text-white'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {eq.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {(creatingEx || editingEx) && (
@@ -442,7 +588,7 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
                   {formUni ? 'Unilateral' : 'Bilateral'}
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">
                     Grupo muscular
@@ -461,30 +607,58 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                    Foto propia / URL (opcional)
+                    Equipamiento
                   </label>
-                  <div className="flex gap-1.5">
-                    <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                      <Camera className="h-3.5 w-3.5 text-indigo-600" />
-                      Subir foto
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handlePhotoUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    {formImageUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setFormImageUrl('')}
-                        title="Quitar foto"
-                        className="rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-rose-700"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+                  <select
+                    value={formEquipment}
+                    onChange={(e) => setFormEquipment(e.target.value as EquipmentType)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  >
+                    {EQUIPMENT_OPTIONS.map((eq) => (
+                      <option key={eq.id} value={eq.id}>
+                        {eq.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Nota técnica fija (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={formPinnedNote}
+                  onChange={(e) => setFormPinnedNote(e.target.value)}
+                  placeholder="Ej. Asiento en el 4, agarre neutro, pausa abajo..."
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  Foto propia / URL (opcional)
+                </label>
+                <div className="flex gap-1.5">
+                  <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <Camera className="h-3.5 w-3.5 text-indigo-600" />
+                    Subir foto
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  {formImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFormImageUrl('')}
+                      title="Quitar foto"
+                      className="rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-rose-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
               {!formImageUrl.startsWith('data:') && (
@@ -518,32 +692,85 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
           )}
 
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {filteredExercises.map((ex) => (
-              <button
-                key={ex.id}
-                type="button"
-                onClick={() => openEditEx(ex)}
-                className="flex w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-xs hover:bg-slate-50"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <ExerciseThumbnail exercise={ex} size="sm" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {ex.name}
-                    </p>
-                    <p className="truncate text-xs text-slate-500">
-                      {getMuscleGroupLabel(inferMuscleGroup(ex))} · {ex.defaultUnit} ·{' '}
-                      {ex.trackingType === 'time' ? 'Tiempo (s)' : 'Reps'}
-                      {ex.unilateral ? ' · I|D' : ''}
-                    </p>
+            {filteredExercises.map((ex) =>
+              exScope === 'mine' ? (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => openEditEx(ex)}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-left shadow-xs hover:bg-slate-50"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <ExerciseThumbnail exercise={ex} size="sm" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {ex.name}
+                        </p>
+                        {ex.pinnedNote && (
+                          <Pin className="h-3 w-3 shrink-0 text-indigo-500" />
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-slate-500">
+                        {getMuscleGroupLabel(inferMuscleGroup(ex))} ·{' '}
+                        {getEquipmentLabel(inferEquipment(ex))} · {ex.defaultUnit}
+                        {ex.unilateral ? ' · I|D' : ''}
+                      </p>
+                    </div>
                   </div>
+                  <span className="shrink-0 text-xs font-medium text-indigo-600">
+                    Editar
+                  </span>
+                </button>
+              ) : (
+                <div
+                  key={ex.id}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 shadow-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCatalogDetailEx(ex)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
+                    <ExerciseThumbnail exercise={ex} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {ex.name}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        {getMuscleGroupLabel(inferMuscleGroup(ex))} ·{' '}
+                        {getEquipmentLabel(inferEquipment(ex))}
+                        {ex.unilateral ? ' · I|D' : ''}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddFromCatalog(ex)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Añadir
+                  </button>
                 </div>
-                <span className="shrink-0 text-xs font-medium text-indigo-600">
-                  Editar
-                </span>
-              </button>
-            ))}
+              )
+            )}
           </div>
+
+          {filteredExercises.length === 0 && (
+            <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+              No hay ejercicios con esos filtros.
+            </p>
+          )}
+
+          {catalogDetailEx && (
+            <ExerciseDetailModal
+              exercise={catalogDetailEx}
+              isCatalogOnly
+              onAddToLibrary={handleAddFromCatalog}
+              onClose={() => setCatalogDetailEx(null)}
+            />
+          )}
         </div>
       )}
 

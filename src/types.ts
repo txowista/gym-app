@@ -1,5 +1,15 @@
 export type WeightUnit = 'kg' | 'lb';
 export type TrackingType = 'reps' | 'time';
+export type EquipmentType =
+  | 'barbell'
+  | 'dumbbell'
+  | 'cable'
+  | 'machine'
+  | 'kettlebell'
+  | 'suspension'
+  | 'bodyweight'
+  | 'band'
+  | 'other';
 export type MuscleGroup =
   | 'chest'
   | 'back'
@@ -20,6 +30,10 @@ export interface Exercise {
   trackingType: TrackingType;
   unilateral: boolean;
   muscleGroup?: MuscleGroup;
+  equipment?: EquipmentType;
+  aliases?: string[];
+  pinnedNote?: string;
+  instructions?: string[];
   imageUrl?: string;
   targetMuscles?: string[];
   synergistMuscles?: string[];

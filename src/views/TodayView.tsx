@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   Dumbbell,
   FileText,
+  Pin,
   Play,
   Plus,
   Sparkles,
@@ -263,6 +264,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
           <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
             <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
             <p className="leading-relaxed">{slot.note}</p>
+          </div>
+        )}
+
+        {/* Exercise permanent pinned note */}
+        {exDef?.pinnedNote && exDef.pinnedNote !== slot.note && (
+          <div className="mt-2 flex items-start gap-2 rounded-xl border border-indigo-200/70 bg-indigo-50/50 px-3 py-1.5 text-xs text-indigo-900">
+            <Pin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
+            <p className="leading-relaxed">{exDef.pinnedNote}</p>
           </div>
         )}
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Exercise } from '../types';
 import {
   getExerciseImageSrc,
@@ -35,8 +35,16 @@ export const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
       name: fallbackName,
     };
 
-  const hasCustomPhoto = Boolean(target.imageUrl && target.imageUrl.trim()) && !imgError;
-  const isFdbPhoto = Boolean(target.imageUrl?.trim().startsWith('exercise-images/fdb/')) && !imgError;
+  useEffect(() => {
+    setImgError(false);
+  }, [target.imageUrl]);
+
+  const rawUrl = target.imageUrl?.trim() ?? '';
+  const hasCustomPhoto = Boolean(rawUrl) && !imgError;
+  const isFdbPhoto =
+    (rawUrl.startsWith('exercise-images/fdb/') ||
+      rawUrl.startsWith('https://raw.githubusercontent.com/yuhonas/free-exercise-db/')) &&
+    !imgError;
   const src = hasCustomPhoto
     ? getExerciseImageSrc(target)
     : getMuscleIconSrc(inferMuscleGroup(target));
