@@ -3,10 +3,12 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Calculator,
   Check,
   Clock,
   Copy,
   Equal,
+  Flame,
   Pin,
   Plus,
   Timer,
@@ -56,6 +58,8 @@ import { ExerciseDetailModal } from '../components/ExerciseDetailModal';
 import { ExerciseThumbnailStrip } from '../components/ExerciseThumbnailStrip';
 import { NumericInput } from '../components/NumericInput';
 import { WorkoutTimerBar, type TimerTrigger } from '../components/WorkoutTimerBar';
+import { WeightHelperModal } from '../components/WeightHelperModal';
+import { generateWarmupSets } from '../utils/weightTools';
 
 interface WorkoutEditorProps {
   initialSession: WorkoutSession;
@@ -94,6 +98,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     () => initialSession.exercises[0]?.id
   );
   const [timerTrigger, setTimerTrigger] = useState<TimerTrigger | null>(null);
+  const [showWeightHelper, setShowWeightHelper] = useState(false);
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const slotById = useMemo(() => {
@@ -351,6 +356,24 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     showToast('Peso igualado en todas las series');
   };
 
+  const addWarmupSets = (exIdx: number, workingWeight: number) => {
+    const target = session.exercises[exIdx];
+    if (!target || workingWeight <= 0) return;
+    const warmups = generateWarmupSets(
+      workingWeight,
+      target.unit,
+      target.unilateral
+    );
+    if (warmups.length === 0) return;
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx ? { ...ex, sets: [...warmups, ...ex.sets] } : ex
+      ),
+    }));
+    showToast('Calentamiento añadido (+W)');
+  };
+
   const handleSave = async () => {
     if (session.exercises.length === 0 && session.sessionType !== 'kendo') {
       showToast('Añade al menos un ejercicio');
@@ -413,13 +436,23 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
           <h1 className="text-base font-bold text-slate-900">
             {isEditingExisting ? 'Editar entrenamiento' : 'Registrar entrenamiento'}
           </h1>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-xl px-2.5 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
-          >
-            Salir
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowWeightHelper(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Calculator className="h-3.5 w-3.5 text-indigo-600" />
+              kg↔lb / Discos
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-xl px-2.5 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+            >
+              Salir
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -857,81 +890,120 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
               )}
 
               {/* Last time note & quick fill actions */}
-              {(lastPerf || isTime || ex.sets.filter((s) => !s.warmup).length > 1) && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
-                  <div className="min-w-0 flex-1">
-                    {lastPerf ? (
-                      <>
-                        <span className="font-semibold text-slate-700">
-                          Última vez: {formatDateShort(lastPerf.date)}
-                        </span>
-                        {lastPerf.exercise.note && (
-                          <p className="mt-0.5 text-amber-800">
-                            Nota anterior: {lastPerf.exercise.note}
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <span className="text-slate-400">Acciones rápidas</span>
-                    )}
+              {(() => {
+                const slotRestSeconds = ex.slotId
+                  ? slotById.get(ex.slotId)?.restSeconds
+                  : undefined;
+                const firstWork = ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
+                const firstWorkWeight = firstWork?.weight ?? 0;
+                const workSetCount = ex.sets.filter((s) => !s.warmup).length;
+                const hasQuickActions =
+                  Boolean(lastPerf) ||
+                  isTime ||
+                  workSetCount > 1 ||
+                  (!isTime && firstWorkWeight > 0) ||
+                  Boolean(slotRestSeconds && slotRestSeconds > 0);
+
+                if (!hasQuickActions) return null;
+
+                return (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                    <div className="min-w-0 flex-1">
+                      {lastPerf ? (
+                        <>
+                          <span className="font-semibold text-slate-700">
+                            Última vez: {formatDateShort(lastPerf.date)}
+                          </span>
+                          {lastPerf.exercise.note && (
+                            <p className="mt-0.5 text-amber-800">
+                              Nota anterior: {lastPerf.exercise.note}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">Acciones rápidas</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+                      {isTime && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sec = ex.unilateral
+                              ? firstWork?.secondsLeft ??
+                                firstWork?.seconds ??
+                                30
+                              : firstWork?.seconds ?? 30;
+                            setTimerTrigger({
+                              seconds: sec > 0 ? sec : 30,
+                              label: ex.exerciseName,
+                              token: Date.now(),
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                        >
+                          <Timer className="h-3 w-3" />
+                          Crono{' '}
+                          {(() => {
+                            const sec = ex.unilateral
+                              ? firstWork?.secondsLeft ??
+                                firstWork?.seconds ??
+                                30
+                              : firstWork?.seconds ?? 30;
+                            return `${sec > 0 ? sec : 30}s`;
+                          })()}
+                        </button>
+                      )}
+                      {slotRestSeconds !== undefined && slotRestSeconds > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTimerTrigger({
+                              seconds: slotRestSeconds,
+                              label: `Descanso · ${ex.exerciseName}`,
+                              token: Date.now(),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Timer className="h-3 w-3 text-indigo-600" />
+                          Desc. {slotRestSeconds}s
+                        </button>
+                      )}
+                      {!isTime && firstWorkWeight > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => addWarmupSets(exIdx, firstWorkWeight)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                        >
+                          <Flame className="h-3 w-3" />
+                          +W
+                        </button>
+                      )}
+                      {lastPerf && (
+                        <button
+                          type="button"
+                          onClick={() => copyAllFromLastPerf(exIdx, lastPerf)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copiar anterior
+                        </button>
+                      )}
+                      {workSetCount > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => equalizeWeight(exIdx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Equal className="h-3 w-3" />
+                          Igualar peso
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap shrink-0 items-center gap-1.5">
-                    {isTime && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const firstWork =
-                            ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
-                          const sec = ex.unilateral
-                            ? firstWork?.secondsLeft ??
-                              firstWork?.seconds ??
-                              30
-                            : firstWork?.seconds ?? 30;
-                          setTimerTrigger({
-                            seconds: sec > 0 ? sec : 30,
-                            label: ex.exerciseName,
-                            token: Date.now(),
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
-                      >
-                        <Timer className="h-3 w-3" />
-                        Crono{' '}
-                        {(() => {
-                          const firstWork =
-                            ex.sets.find((s) => !s.warmup) ?? ex.sets[0];
-                          const sec = ex.unilateral
-                            ? firstWork?.secondsLeft ??
-                              firstWork?.seconds ??
-                              30
-                            : firstWork?.seconds ?? 30;
-                          return `${sec > 0 ? sec : 30}s`;
-                        })()}
-                      </button>
-                    )}
-                    {lastPerf && (
-                      <button
-                        type="button"
-                        onClick={() => copyAllFromLastPerf(exIdx, lastPerf)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
-                      >
-                        <Copy className="h-3 w-3" />
-                        Copiar anterior
-                      </button>
-                    )}
-                    {ex.sets.filter((s) => !s.warmup).length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => equalizeWeight(exIdx)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        <Equal className="h-3 w-3" />
-                        Igualar peso
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Sets table with Anterior column */}
               {(() => {
@@ -1215,6 +1287,10 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
           slotNote={detailTarget.slotNote}
           onClose={() => setDetailTarget(null)}
         />
+      )}
+
+      {showWeightHelper && (
+        <WeightHelperModal onClose={() => setShowWeightHelper(false)} />
       )}
     </div>
   );
