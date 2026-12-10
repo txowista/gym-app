@@ -25,6 +25,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
 
   const isKendoOnly =
     session.sessionType === 'kendo' && session.exercises.length === 0;
+  const isRehab = session.sessionType === 'rehab';
 
   return (
     <div
@@ -42,7 +43,11 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                {isKendoOnly ? '¡Sesión de Kendo guardada!' : '¡Entrenamiento guardado!'}
+                {isKendoOnly
+                  ? '¡Sesión de Kendo guardada!'
+                  : isRehab
+                  ? '¡Rehab de pie guardada!'
+                  : '¡Entrenamiento guardado!'}
               </h2>
               <p className="text-xs capitalize text-slate-500">
                 {formatDateFull(session.date)} · {session.dayName}
@@ -70,20 +75,24 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
           </div>
           <div className="rounded-xl bg-slate-50 px-3 py-2.5">
             <p className="text-[10px] font-semibold uppercase text-slate-400">
-              {isKendoOnly ? 'Modalidad' : 'Series efectivas'}
+              {isKendoOnly || isRehab ? 'Modalidad' : 'Series efectivas'}
             </p>
             <p className="tabular-nums text-sm font-bold text-slate-900">
               {isKendoOnly
                 ? 'Kendo / Budo'
+                : isRehab
+                ? `Rehab pie (${summary.exerciseCount} ej.)`
                 : `${summary.effectiveSets} (${summary.exerciseCount} ej.)`}
             </p>
           </div>
           <div className="rounded-xl bg-slate-50 px-3 py-2.5">
             <p className="text-[10px] font-semibold uppercase text-slate-400">
-              Tonelaje total
+              {isRehab ? 'Series completadas' : 'Tonelaje total'}
             </p>
             <p className="tabular-nums text-sm font-bold text-slate-900">
-              {summary.totalTonnageKg > 0
+              {isRehab
+                ? `${summary.effectiveSets} series`
+                : summary.totalTonnageKg > 0
                 ? `${summary.totalTonnageKg.toLocaleString('es-ES')} kg`
                 : '—'}
             </p>

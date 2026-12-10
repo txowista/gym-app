@@ -268,6 +268,9 @@ export const ProgressView: React.FC = () => {
             {weeklySummary.kendoSessions > 0
               ? `${weeklySummary.kendoSessions} Kendo`
               : '0 Kendo'}
+            {weeklySummary.rehabSessions > 0
+              ? ` · ${weeklySummary.rehabSessions} Rehab`
+              : ''}
             {weeklySummary.totalMinutes > 0
               ? ` · ${weeklySummary.totalMinutes}m`
               : ''}

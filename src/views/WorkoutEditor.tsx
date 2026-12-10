@@ -375,7 +375,11 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   };
 
   const handleSave = async () => {
-    if (session.exercises.length === 0 && session.sessionType !== 'kendo') {
+    if (
+      session.exercises.length === 0 &&
+      session.sessionType !== 'kendo' &&
+      session.sessionType !== 'rehab'
+    ) {
       showToast('Añade al menos un ejercicio');
       return;
     }
@@ -510,7 +514,10 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
         {/* Quick duration chips */}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] font-medium text-slate-400">Duración rápida:</span>
-          {[30, 40, 45, 50, 60].map((m) => (
+          {(session.sessionType === 'rehab'
+            ? [5, 8, 10, 12, 15]
+            : [30, 40, 45, 50, 60]
+          ).map((m) => (
             <button
               key={m}
               type="button"
@@ -531,8 +538,13 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-semibold text-slate-500">Tipo:</span>
-              {(['gym', 'kendo'] as const).map((tp) => {
+              {(['gym', 'kendo', 'rehab'] as const).map((tp) => {
                 const active = (session.sessionType ?? 'gym') === tp;
+                const defaultNames = new Set([
+                  'Sesión libre',
+                  'Kendo',
+                  'Rehab pie izquierdo',
+                ]);
                 return (
                   <button
                     key={tp}
@@ -542,23 +554,26 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                         ...prev,
                         sessionType: tp,
                         kendoContext: tp === 'kendo' ? 'today' : prev.kendoContext,
-                        dayName:
-                          tp === 'kendo' && prev.dayName === 'Sesión libre'
+                        dayName: defaultNames.has(prev.dayName)
+                          ? tp === 'kendo'
                             ? 'Kendo'
-                            : tp === 'gym' && prev.dayName === 'Kendo'
-                            ? 'Sesión libre'
-                            : prev.dayName,
+                            : tp === 'rehab'
+                            ? 'Rehab pie izquierdo'
+                            : 'Sesión libre'
+                          : prev.dayName,
                       }))
                     }
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                       active
                         ? tp === 'kendo'
                           ? 'border-teal-600 bg-teal-600 text-white'
+                          : tp === 'rehab'
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
                           : 'border-indigo-600 bg-indigo-600 text-white'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
                     }`}
                   >
-                    {tp === 'gym' ? 'Gimnasio' : 'Kendo'}
+                    {tp === 'gym' ? 'Gimnasio' : tp === 'kendo' ? 'Kendo' : 'Rehab pie'}
                   </button>
                 );
               })}
@@ -728,6 +743,13 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
           />
+        </div>
+      )}
+
+      {/* Rehab Phase 1 banner */}
+      {session.sessionType === 'rehab' && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+          Fase 1 · Dolor ≤ 1–2/10 · Cero estiramiento plantar · Toca la miniatura de cada ejercicio para ver la ilustración ampliada.
         </div>
       )}
 

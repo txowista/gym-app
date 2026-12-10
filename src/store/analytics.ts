@@ -168,6 +168,7 @@ export function computePRMap(sessions: WorkoutSession[]): {
   const prCountBySession: Record<string, number> = {};
 
   for (const ses of chrono) {
+    if (ses.sessionType === 'rehab') continue;
     let sesPrs = 0;
     for (const ex of ses.exercises) {
       const { performanceScore } = computeExerciseMetrics(ex);
@@ -479,6 +480,7 @@ export function computeMuscleVolume(
   const counts = new Map<MuscleGroup, number>();
 
   for (const ses of sessions) {
+    if (ses.sessionType === 'rehab' || ses.sessionType === 'kendo') continue;
     if (ses.date < startStr || ses.date > refStr) continue;
     for (const ex of ses.exercises) {
       const def = exMap.get(ex.exerciseId);
@@ -513,6 +515,7 @@ export interface WeeklySummary {
   gymSessions: number;
   targetSessions: number;
   kendoSessions: number;
+  rehabSessions: number;
   totalMinutes: number;
   avgRpe: number | null;
   latestFootPain: { value: number; date: string } | null;
@@ -539,10 +542,13 @@ export function computeWeeklySummary(
   );
 
   const gymSessions = weekSessions.filter(
-    (s) => s.sessionType !== 'kendo'
+    (s) => (s.sessionType ?? 'gym') === 'gym'
   ).length;
   const kendoSessions = weekSessions.filter(
     (s) => s.sessionType === 'kendo' || s.kendoContext === 'today'
+  ).length;
+  const rehabSessions = weekSessions.filter(
+    (s) => s.sessionType === 'rehab'
   ).length;
   const totalMinutes = weekSessions.reduce(
     (acc, s) => acc + Math.round((s.durationSeconds ?? 0) / 60),
@@ -550,6 +556,7 @@ export function computeWeeklySummary(
   );
 
   const rpes = weekSessions
+    .filter((s) => s.sessionType !== 'rehab')
     .map(computeSessionAvgRpe)
     .filter((v): v is number => v !== null);
   const avgRpe =
@@ -568,6 +575,7 @@ export function computeWeeklySummary(
     gymSessions,
     targetSessions: program?.weeks[0]?.days.length ?? 4,
     kendoSessions,
+    rehabSessions,
     totalMinutes,
     avgRpe,
     latestFootPain:
@@ -603,6 +611,7 @@ export function buildAiSummaryMarkdown(
   const weekBits = [
     `Gym ${weekly.gymSessions}/${weekly.targetSessions}`,
     ...(weekly.kendoSessions > 0 ? [`Kendo ${weekly.kendoSessions}`] : []),
+    ...(weekly.rehabSessions > 0 ? [`Rehab ${weekly.rehabSessions}`] : []),
     ...(weekly.totalMinutes > 0 ? [`${weekly.totalMinutes} min`] : []),
     ...(weekly.avgRpe !== null ? [`RPE medio ${weekly.avgRpe}`] : []),
     ...(weekly.latestFootPain
@@ -622,7 +631,12 @@ export function buildAiSummaryMarkdown(
   }
 
   for (const ses of recent) {
-    const typeLabel = ses.sessionType === 'kendo' ? 'Kendo' : 'Gym';
+    const typeLabel =
+      ses.sessionType === 'kendo'
+        ? 'Kendo'
+        : ses.sessionType === 'rehab'
+        ? 'Rehab'
+        : 'Gym';
     const avgRpe = computeSessionAvgRpe(ses);
     const meta: string[] = [typeLabel];
     if (ses.weekNumber !== undefined) meta.push(`S${ses.weekNumber}`);
@@ -737,7 +751,7 @@ export function computeMesocycleStats(
 
   const recentGym = sessions.filter(
     (s) =>
-      s.sessionType !== 'kendo' &&
+      (s.sessionType ?? 'gym') === 'gym' &&
       s.weekNumber !== undefined &&
       s.date >= cutoffStr
   );
@@ -745,7 +759,7 @@ export function computeMesocycleStats(
     recentGym.length > 0
       ? recentGym
       : sessions.filter(
-          (s) => s.sessionType !== 'kendo' && s.weekNumber !== undefined
+          (s) => (s.sessionType ?? 'gym') === 'gym' && s.weekNumber !== undefined
         );
 
   const { prCountBySession } = computePRMap(sessions);

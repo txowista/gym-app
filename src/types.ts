@@ -104,7 +104,7 @@ export interface LoggedExercise {
 export interface WorkoutSession {
   id: string;
   date: string; // YYYY-MM-DD local date
-  sessionType?: 'gym' | 'kendo';
+  sessionType?: 'gym' | 'kendo' | 'rehab';
   kendoContext?: 'none' | 'yesterday' | 'today';
   footPain?: number;
   energy?: 1 | 2 | 3 | 4 | 5;

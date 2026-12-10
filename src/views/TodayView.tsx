@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   Dumbbell,
   FileText,
+  HeartPulse,
   Pin,
   Play,
   Plus,
@@ -15,6 +16,7 @@ import {
   buildBlankDraftSession,
   buildDraftSessionFromDay,
   buildKendoDraftSession,
+  buildRehabFootDraftSession,
   formatDateShort,
   formatSetsCompact,
   formatSlotTarget,
@@ -384,6 +386,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
               Kendo {weeklySummary.kendoSessions}
             </span>
           )}
+          {weeklySummary.rehabSessions > 0 && (
+            <span className="tabular-nums rounded-lg bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+              Rehab {weeklySummary.rehabSessions}
+            </span>
+          )}
           {weeklySummary.avgRpe !== null && (
             <span className="tabular-nums rounded-lg bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
               RPE {weeklySummary.avgRpe}
@@ -434,6 +441,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
+            <button
+              type="button"
+              onClick={() =>
+                onStartWorkout(buildRehabFootDraftSession(exercises, sessions))
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              <HeartPulse className="h-3.5 w-3.5" />
+              Rehab pie
+            </button>
             <button
               type="button"
               onClick={() => onStartWorkout(buildKendoDraftSession())}
@@ -612,7 +629,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           Registrar esta sesión ({currentDay.name})
         </button>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => onStartWorkout(buildBlankDraftSession())}
@@ -626,7 +643,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
             onClick={() => onStartWorkout(buildKendoDraftSession())}
             className="flex items-center justify-center gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/70 py-3 text-xs font-semibold text-teal-800 hover:bg-teal-100"
           >
-            Kendo / Check-in
+            Kendo
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onStartWorkout(buildRehabFootDraftSession(exercises, sessions))
+            }
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50/80 py-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <HeartPulse className="h-4 w-4 text-emerald-600" />
+            Rehab pie
           </button>
         </div>
       </div>

@@ -168,6 +168,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                             Kendo
                           </span>
                         )}
+                        {ses.sessionType === 'rehab' && (
+                          <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Rehab
+                          </span>
+                        )}
                         {ses.sessionType !== 'kendo' &&
                           ses.kendoContext &&
                           ses.kendoContext !== 'none' && (
@@ -207,6 +212,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                         <span>
                           {ses.sessionType === 'kendo' && ses.exercises.length === 0
                             ? 'Sesión de Kendo'
+                            : ses.sessionType === 'rehab' && ses.exercises.length === 0
+                            ? 'Rutina de rehabilitación'
                             : `${ses.exercises.length} ejercicios · ${totalSets} series`}
                         </span>
                         {ses.durationSeconds !== undefined &&

@@ -128,7 +128,7 @@ export function suggestNextWorkout(
   const sorted = sortSessionsDesc(sessions);
   const lastProgramSession = sorted.find(
     (s) =>
-      s.sessionType !== 'kendo' &&
+      (s.sessionType ?? 'gym') === 'gym' &&
       s.weekNumber !== undefined &&
       s.dayInWeek !== undefined
   );
@@ -392,6 +392,103 @@ export function buildKendoDraftSession(): WorkoutSession {
     dayName: 'Kendo',
     durationSeconds: 3600,
     exercises: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export interface RehabExerciseTemplate {
+  exerciseId: string;
+  fallbackName: string;
+  targetSets: number;
+  targetReps: string;
+  targetSummary: string;
+  trackingType: 'reps' | 'time';
+}
+
+export const REHAB_FOOT_EXERCISES: RehabExerciseTemplate[] = [
+  {
+    exerciseId: 'rehab-flexores-dedos-manual',
+    fallbackName: 'Flexores de dedos (resistencia manual)',
+    targetSets: 3,
+    targetReps: '8',
+    targetSummary: '3×8–10 · 5s/3s',
+    trackingType: 'reps',
+  },
+  {
+    exerciseId: 'rehab-short-foot-sentado',
+    fallbackName: 'Short-Foot sentado (activación arco)',
+    targetSets: 3,
+    targetReps: '8',
+    targetSummary: '3×8–10 · 5–8s',
+    trackingType: 'reps',
+  },
+  {
+    exerciseId: 'rehab-tibial-posterior-banda',
+    fallbackName: 'Tibial posterior (inversión con banda)',
+    targetSets: 3,
+    targetReps: '12',
+    targetSummary: '3×12–15 · 3-2-3s',
+    trackingType: 'reps',
+  },
+  {
+    exerciseId: 'rehab-sentado-a-pie-dedos-activos',
+    fallbackName: 'Sentado a de pie (dedos activos)',
+    targetSets: 2,
+    targetReps: '10',
+    targetSummary: '2–3×10 · bajada 3s',
+    trackingType: 'reps',
+  },
+  {
+    exerciseId: 'rehab-estiramiento-extensores-empeine',
+    fallbackName: 'Estiramiento de extensores (empeine)',
+    targetSets: 2,
+    targetReps: '20s',
+    targetSummary: '2–3×15–20s',
+    trackingType: 'time',
+  },
+];
+
+export function buildRehabFootDraftSession(
+  exercises: Exercise[],
+  sessions: WorkoutSession[]
+): WorkoutSession {
+  const exMap = new Map(exercises.map((e) => [e.id, e]));
+  const nowIso = new Date().toISOString();
+
+  const loggedExercises: LoggedExercise[] = REHAB_FOOT_EXERCISES.map((tpl) => {
+    const exDef = exMap.get(tpl.exerciseId);
+    const lastPerf = getLastPerformanceForExercise(sessions, tpl.exerciseId);
+    const syntheticSlot: ProgramSlot = {
+      id: `rehab-${tpl.exerciseId}`,
+      exerciseId: tpl.exerciseId,
+      alternatives: [],
+      targetSets: tpl.targetSets,
+      targetReps: tpl.targetReps,
+      targetWeight: 0,
+      targetUnit: 'kg',
+    };
+    const init = createInitialSetsForExercise(exDef, lastPerf, syntheticSlot);
+
+    return {
+      id: uid('lex'),
+      exerciseId: tpl.exerciseId,
+      exerciseName: exDef?.name ?? tpl.fallbackName,
+      unit: init.unit,
+      trackingType: exDef?.trackingType ?? tpl.trackingType,
+      unilateral: init.unilateral,
+      targetSummary: tpl.targetSummary,
+      sets: init.sets,
+    };
+  });
+
+  return {
+    id: uid('ses'),
+    date: getTodayLocalDate(),
+    sessionType: 'rehab',
+    dayName: 'Rehab pie izquierdo',
+    durationSeconds: 600,
+    exercises: loggedExercises,
     createdAt: nowIso,
     updatedAt: nowIso,
   };

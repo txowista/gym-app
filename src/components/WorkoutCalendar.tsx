@@ -52,6 +52,7 @@ export const WorkoutCalendar: React.FC<WorkoutCalendarProps> = ({
 
   const monthAvgRpe = useMemo(() => {
     const vals = monthSessions
+      .filter((s) => s.sessionType !== 'rehab')
       .map(computeSessionAvgRpe)
       .filter((v): v is number => v !== null);
     if (vals.length === 0) return null;
@@ -139,11 +140,15 @@ export const WorkoutCalendar: React.FC<WorkoutCalendarProps> = ({
           const dateStr = `${monthPrefix}-${String(day).padStart(2, '0')}`;
           const daySessions = sessionsByDate.get(dateStr) ?? [];
           const hasSes = daySessions.length > 0;
-          const hasGym = daySessions.some((s) => s.sessionType !== 'kendo');
+          const hasGym = daySessions.some(
+            (s) => (s.sessionType ?? 'gym') === 'gym'
+          );
           const hasKendo = daySessions.some(
             (s) => s.sessionType === 'kendo' || s.kendoContext === 'today'
           );
-          const isOnlyKendo = hasKendo && !hasGym;
+          const hasRehab = daySessions.some((s) => s.sessionType === 'rehab');
+          const isOnlyKendo = hasKendo && !hasGym && !hasRehab;
+          const isOnlyRehab = hasRehab && !hasGym && !hasKendo;
           const isSelected = selectedDate === dateStr;
           return (
             <button
@@ -156,13 +161,23 @@ export const WorkoutCalendar: React.FC<WorkoutCalendarProps> = ({
                   ? 'bg-indigo-600 font-bold text-white shadow-xs'
                   : isOnlyKendo
                   ? 'bg-teal-100 font-bold text-teal-800 hover:bg-teal-200'
+                  : isOnlyRehab
+                  ? 'bg-emerald-100 font-bold text-emerald-800 hover:bg-emerald-200'
                   : hasSes
                   ? 'bg-indigo-100 font-bold text-indigo-800 hover:bg-indigo-200'
                   : 'text-slate-400'
               }`}
             >
               {day}
-              {hasGym && hasKendo && (
+              {hasRehab && (hasGym || hasKendo) && (
+                <span
+                  title="Incluye Rehab pie"
+                  className={`absolute bottom-0.5 left-0.5 h-1.5 w-1.5 rounded-full ${
+                    isSelected ? 'bg-emerald-200' : 'bg-emerald-500'
+                  }`}
+                />
+              )}
+              {(hasGym || hasRehab) && hasKendo && (
                 <span
                   title="Incluye Kendo"
                   className={`absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full ${
