@@ -19,7 +19,7 @@ import {
   MUSCLE_GROUPS,
   normalizeSearch,
 } from '../utils/exerciseVisuals';
-import { splitUserAndCatalogExercises } from '../data/exerciseCatalog';
+import { findCatalogExercise, splitUserAndCatalogExercises } from '../data/exerciseCatalog';
 
 interface ExercisePickerModalProps {
   title: string;
@@ -73,18 +73,25 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
 
   const filterList = useMemo(() => {
     const normQ = normalizeSearch(query);
-    return (list: Exercise[], excludeIds?: Set<string>) =>
+    return (list: Exercise[], excludeIds?: Set<string>, withCatalogAliases = false) =>
       list.filter((ex) => {
         if (excludeIds && excludeIds.has(ex.id)) return false;
         if (muscleFilter && inferMuscleGroup(ex) !== muscleFilter) return false;
         if (equipmentFilter && inferEquipment(ex) !== equipmentFilter) return false;
-        return matchesExerciseSearch(ex, normQ);
+        let extraTerms: string[] | undefined;
+        if (withCatalogAliases && normQ) {
+          const catMatch = findCatalogExercise(ex);
+          if (catMatch) {
+            extraTerms = [catMatch.name, ...(catMatch.aliases ?? [])];
+          }
+        }
+        return matchesExerciseSearch(ex, normQ, extraTerms);
       });
   }, [query, muscleFilter, equipmentFilter]);
 
   const filteredUser = useMemo(() => {
     const suggestedSet = !hasFilters ? new Set(suggestedIds) : undefined;
-    return filterList(userExercises, suggestedSet);
+    return filterList(userExercises, suggestedSet, true);
   }, [filterList, userExercises, hasFilters, suggestedIds]);
 
   const filteredCatalog = useMemo(

@@ -74,5 +74,40 @@ export async function checkForPwaUpdate(): Promise<
     notifyListeners(true);
     return 'update-ready';
   }
+
+  if (reg.installing) {
+    const installing = reg.installing;
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(() => {
+        installing.removeEventListener('statechange', onStateChange);
+        resolve();
+      }, 8000);
+
+      const onStateChange = () => {
+        if (installing.state === 'installed' || installing.state === 'redundant') {
+          window.clearTimeout(timer);
+          installing.removeEventListener('statechange', onStateChange);
+          resolve();
+        }
+      };
+
+      if (installing.state === 'installed' || installing.state === 'redundant') {
+        window.clearTimeout(timer);
+        resolve();
+        return;
+      }
+      installing.addEventListener('statechange', onStateChange);
+    });
+
+    if (
+      needRefreshFlag ||
+      reg.waiting ||
+      (installing.state === 'installed' && Boolean(navigator.serviceWorker.controller))
+    ) {
+      notifyListeners(true);
+      return 'update-ready';
+    }
+  }
+
   return 'up-to-date';
 }

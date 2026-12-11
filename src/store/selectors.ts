@@ -358,6 +358,7 @@ export function buildDraftSessionFromDay(
   return {
     id: uid('ses'),
     date: getTodayLocalDate(),
+    sessionType: 'gym',
     programId: program.id,
     programName: program.name,
     weekNumber,

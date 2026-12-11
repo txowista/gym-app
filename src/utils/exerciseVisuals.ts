@@ -140,7 +140,8 @@ export function inferEquipment(
 
 export function matchesExerciseSearch(
   exercise: Exercise,
-  normalizedQuery: string
+  normalizedQuery: string,
+  extraTerms?: string[]
 ): boolean {
   if (!normalizedQuery) return true;
   const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
@@ -152,6 +153,7 @@ export function matchesExerciseSearch(
     [
       exercise.name,
       ...(exercise.aliases ?? []),
+      ...(extraTerms ?? []),
       muscleLabel,
       equipmentLabel,
     ].join(' ')

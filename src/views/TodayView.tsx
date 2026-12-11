@@ -530,6 +530,27 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </span>
           )}
         </div>
+
+        {/* Mobile quick-access pills for daily Rehab & Kendo */}
+        <div className="grid grid-cols-2 gap-1.5 pt-0.5 md:hidden">
+          <button
+            type="button"
+            onClick={() =>
+              onStartWorkout(buildRehabFootDraftSession(exercises, sessions))
+            }
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <HeartPulse className="h-3.5 w-3.5 text-emerald-600" />
+            Rehab pie
+          </button>
+          <button
+            type="button"
+            onClick={() => onStartWorkout(buildKendoDraftSession())}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+          >
+            Kendo / Check-in
+          </button>
+        </div>
       </section>
 
       {/* Horizontal exercise thumbnail strip */}

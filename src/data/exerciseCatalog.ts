@@ -4,13 +4,28 @@ import { normalizeSearch } from '../utils/exerciseVisuals';
 
 export const BASE_EXERCISE_CATALOG: Exercise[] = rawCatalog as Exercise[];
 
-function buildNormalizedKeySet(ex: Pick<Exercise, 'id' | 'name' | 'aliases'>): string[] {
-  const keys: string[] = [normalizeSearch(ex.name)];
-  for (const a of ex.aliases ?? []) {
-    const n = normalizeSearch(a);
-    if (n) keys.push(n);
+function compactKey(normalized: string): string {
+  const stripped = normalized.replace(/[^a-z0-9]/g, '');
+  if (stripped.length > 4 && stripped.endsWith('s')) {
+    return stripped.slice(0, -1);
   }
-  return keys;
+  return stripped;
+}
+
+function buildNormalizedKeySet(ex: Pick<Exercise, 'id' | 'name' | 'aliases'>): string[] {
+  const keys = new Set<string>();
+  const addKey = (raw: string) => {
+    const n = normalizeSearch(raw);
+    if (!n) return;
+    keys.add(n);
+    const c = compactKey(n);
+    if (c) keys.add(c);
+  };
+  addKey(ex.name);
+  for (const a of ex.aliases ?? []) {
+    addKey(a);
+  }
+  return Array.from(keys);
 }
 
 export function findCatalogExercise(

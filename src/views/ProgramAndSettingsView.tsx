@@ -39,7 +39,7 @@ import {
   MUSCLE_GROUPS,
   normalizeSearch,
 } from '../utils/exerciseVisuals';
-import { splitUserAndCatalogExercises } from '../data/exerciseCatalog';
+import { findCatalogExercise, splitUserAndCatalogExercises } from '../data/exerciseCatalog';
 import { APP_VERSION } from '../version';
 import { checkForPwaUpdate } from '../utils/pwaUpdate';
 
@@ -112,7 +112,14 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
     return source.filter((e) => {
       if (exMuscleFilter && inferMuscleGroup(e) !== exMuscleFilter) return false;
       if (exEquipmentFilter && inferEquipment(e) !== exEquipmentFilter) return false;
-      return matchesExerciseSearch(e, normQ);
+      let extraTerms: string[] | undefined;
+      if (exScope === 'mine' && normQ) {
+        const catMatch = findCatalogExercise(e);
+        if (catMatch) {
+          extraTerms = [catMatch.name, ...(catMatch.aliases ?? [])];
+        }
+      }
+      return matchesExerciseSearch(e, normQ, extraTerms);
     });
   }, [exScope, userExercises, catalogOnly, exQuery, exMuscleFilter, exEquipmentFilter]);
 
