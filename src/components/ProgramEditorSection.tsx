@@ -691,12 +691,13 @@ export const ProgramEditorSection: React.FC<ProgramEditorSectionProps> = ({
                           </label>
                           <NumericInput
                             allowDecimal
+                            allowNegative
                             ariaLabel="Peso objetivo"
                             value={slotDraft.targetWeight ?? 0}
                             onChangeValue={(v) =>
                               setSlotDraft({
                                 ...slotDraft,
-                                targetWeight: v > 0 ? v : undefined,
+                                targetWeight: v !== 0 ? v : undefined,
                               })
                             }
                             className="tabular-nums h-9 w-full rounded-lg border border-slate-200 px-2 text-center text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"

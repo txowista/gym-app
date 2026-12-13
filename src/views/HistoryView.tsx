@@ -148,12 +148,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                   key={ses.id}
                   className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isOpen ? null : ses.id)}
-                    className="flex w-full items-start justify-between gap-3 p-3.5 text-left hover:bg-slate-50/70"
-                  >
-                    <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2 p-3.5 hover:bg-slate-50/70">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isOpen ? null : ses.id)}
+                      className="min-w-0 flex-1 text-left"
+                    >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-medium capitalize text-slate-500">
                           {formatDateFull(ses.date)}
@@ -235,15 +235,31 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditSession }) => {
                           <span>{ses.note}</span>
                         </p>
                       )}
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onEditSession(ses)}
+                        title="Editar sesión guardada"
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(isOpen ? null : ses.id)}
+                        aria-label={isOpen ? 'Contraer sesión' : 'Expandir sesión'}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      >
+                        {isOpen ? (
+                          <ChevronUp className="h-4 w-4" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4" />
+                        )}
+                      </button>
                     </div>
-                    <span className="mt-1 rounded-lg p-1 text-slate-400">
-                      {isOpen ? (
-                        <ChevronUp className="h-4 w-4" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4" />
-                      )}
-                    </span>
-                  </button>
+                  </div>
 
                   {isOpen && (
                     <div className="border-t border-slate-100 bg-slate-50/60 p-3.5">

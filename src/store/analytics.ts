@@ -91,7 +91,7 @@ export function computeExerciseMetrics(ex: LoggedExercise): ExerciseMetrics {
   const workSets = ex.sets.filter((s) => !s.warmup);
   const sets = workSets.length > 0 ? workSets : ex.sets;
 
-  let maxWeight = 0;
+  let maxWeight = sets.length > 0 ? sets[0].weight : 0;
   let bestE1RM: number | null = null;
   let totalReps = 0;
   let maxSeconds = 0;
@@ -171,6 +171,9 @@ export function computePRMap(sessions: WorkoutSession[]): {
     if (ses.sessionType === 'rehab') continue;
     let sesPrs = 0;
     for (const ex of ses.exercises) {
+      const workSets = ex.sets.filter((s) => !s.warmup);
+      const checkSets = workSets.length > 0 ? workSets : ex.sets;
+      if (checkSets.some((s) => s.weight < 0)) continue;
       const { performanceScore } = computeExerciseMetrics(ex);
       if (performanceScore <= 0) continue;
 

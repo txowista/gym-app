@@ -99,6 +99,14 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   );
   const [timerTrigger, setTimerTrigger] = useState<TimerTrigger | null>(null);
   const [showWeightHelper, setShowWeightHelper] = useState(false);
+  const [assistedExIds, setAssistedExIds] = useState<Set<string>>(
+    () =>
+      new Set(
+        initialSession.exercises
+          .filter((e) => e.sets.some((s) => s.weight < 0))
+          .map((e) => e.id)
+      )
+  );
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const slotById = useMemo(() => {
@@ -252,6 +260,39 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     }));
   };
 
+  const toggleAssisted = (exIdx: number) => {
+    const target = session.exercises[exIdx];
+    if (!target) return;
+    const currentlyAssisted =
+      target.sets.some((s) => s.weight < 0) || assistedExIds.has(target.id);
+    setAssistedExIds((prev) => {
+      const next = new Set(prev);
+      if (currentlyAssisted) {
+        next.delete(target.id);
+      } else {
+        next.add(target.id);
+      }
+      return next;
+    });
+    updateSession((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, idx) => {
+        if (idx !== exIdx) return ex;
+        return {
+          ...ex,
+          sets: ex.sets.map((s) => ({
+            ...s,
+            weight: currentlyAssisted
+              ? Math.abs(s.weight)
+              : s.weight > 0
+              ? -s.weight
+              : s.weight,
+          })),
+        };
+      }),
+    }));
+  };
+
   const updateSet = (
     exIdx: number,
     setIdx: number,
@@ -389,7 +430,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
       if (!isEditingExisting) {
         setDraftSession(null);
       }
-      showToast('Entrenamiento guardado');
+      showToast(isEditingExisting ? 'Cambios guardados' : 'Entrenamiento guardado');
       onSaved(session);
     } finally {
       setSaving(false);
@@ -720,7 +761,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
               const filled = (workSets.length > 0 ? workSets : ex.sets).filter(
                 (s) =>
                   s.rpe !== undefined ||
-                  s.weight > 0 ||
+                  s.weight !== 0 ||
                   (s.reps ?? 0) > 0 ||
                   (s.repsLeft ?? 0) > 0 ||
                   (s.seconds ?? 0) > 0 ||
@@ -762,6 +803,8 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
             isEditingExisting ? session.id : undefined
           );
           const isTime = ex.trackingType === 'time';
+          const isAssisted =
+            ex.sets.some((s) => s.weight < 0) || assistedExIds.has(ex.id);
 
           return (
             <section
@@ -901,6 +944,18 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                   className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   {ex.unilateral ? 'Unilateral (I | D)' : 'Bilateral'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleAssisted(exIdx)}
+                  title="Marca pesos negativos (asistencia en máquina o goma)"
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                    isAssisted
+                      ? 'border-sky-500 bg-sky-50 text-sky-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Asistido (−)
                 </button>
               </div>
 
@@ -1123,12 +1178,19 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
 
                           <NumericInput
                             allowDecimal
+                            allowNegative
                             ariaLabel={`Peso serie ${effectiveNum ?? 'W'}`}
                             value={s.weight}
                             onChangeValue={(weight) =>
-                              updateSet(exIdx, setIdx, { weight })
+                              updateSet(exIdx, setIdx, {
+                                weight: isAssisted && weight > 0 ? -weight : weight,
+                              })
                             }
-                            className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-1.5 text-center text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            className={`tabular-nums h-10 w-full rounded-xl border px-1.5 text-center text-sm font-semibold focus:border-indigo-500 focus:outline-none ${
+                              s.weight < 0
+                                ? 'border-sky-300 bg-sky-50/60 text-sky-900'
+                                : 'border-slate-200 bg-white text-slate-900'
+                            }`}
                           />
 
                           {ex.unilateral ? (
@@ -1268,7 +1330,11 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
             className="flex-[2] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
-            {saving ? 'Guardando...' : 'Guardar entrenamiento'}
+            {saving
+              ? 'Guardando...'
+              : isEditingExisting
+              ? 'Guardar cambios'
+              : 'Guardar entrenamiento'}
           </button>
         </div>
       </div>
