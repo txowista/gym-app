@@ -30,6 +30,7 @@ import {
 } from '../store/analytics';
 import { rpeBadgeClass } from '../components/RpePicker';
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail';
+import { YearRecapCard } from '../components/YearRecapCard';
 import { getMuscleIconSrc } from '../utils/exerciseVisuals';
 import { copyTextToClipboard } from '../utils/clipboard';
 
@@ -305,6 +306,9 @@ export const ProgressView: React.FC = () => {
           </p>
         </div>
       </section>
+
+      {/* Year recap card */}
+      <YearRecapCard sessions={sessions} exercises={exercises} />
 
       {/* Muscle volume distribution (7d / 30d) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">

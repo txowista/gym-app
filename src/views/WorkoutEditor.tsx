@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -60,6 +60,7 @@ import { NumericInput } from '../components/NumericInput';
 import { WorkoutTimerBar, type TimerTrigger } from '../components/WorkoutTimerBar';
 import { WeightHelperModal } from '../components/WeightHelperModal';
 import { generateWarmupSets } from '../utils/weightTools';
+import { triggerHaptic, type HapticKind } from '../utils/haptics';
 
 interface WorkoutEditorProps {
   initialSession: WorkoutSession;
@@ -99,6 +100,33 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   );
   const [timerTrigger, setTimerTrigger] = useState<TimerTrigger | null>(null);
   const [showWeightHelper, setShowWeightHelper] = useState(false);
+  const [justCompletedSet, setJustCompletedSet] = useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+  const flashSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashSet = (setId: string, kind: HapticKind = 'medium') => {
+    triggerHaptic(kind);
+    flashSeqRef.current += 1;
+    setJustCompletedSet({ id: setId, seq: flashSeqRef.current });
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setJustCompletedSet(null);
+      flashTimerRef.current = null;
+    }, 450);
+  };
   const [assistedExIds, setAssistedExIds] = useState<Set<string>>(
     () =>
       new Set(
@@ -191,6 +219,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   };
 
   const deleteExercise = (idx: number) => {
+    triggerHaptic('warning');
     setConfirmDeleteExIdx(null);
     updateSession((prev) => ({
       ...prev,
@@ -202,6 +231,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     exIdx: number,
     mode: 'unit' | 'tracking' | 'unilateral'
   ) => {
+    triggerHaptic('selection');
     updateSession((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, idx) => {
@@ -263,6 +293,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   const toggleAssisted = (exIdx: number) => {
     const target = session.exercises[exIdx];
     if (!target) return;
+    triggerHaptic('selection');
     const currentlyAssisted =
       target.sets.some((s) => s.weight < 0) || assistedExIds.has(target.id);
     setAssistedExIds((prev) => {
@@ -312,6 +343,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   };
 
   const addSet = (exIdx: number) => {
+    triggerHaptic('light');
     updateSession((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) => {
@@ -336,6 +368,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
   };
 
   const deleteSet = (exIdx: number, setIdx: number) => {
+    triggerHaptic('warning');
     updateSession((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -376,6 +409,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
       }),
     }));
     showToast('Series anteriores copiadas');
+    triggerHaptic('light');
   };
 
   const equalizeWeight = (exIdx: number) => {
@@ -395,6 +429,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
       }),
     }));
     showToast('Peso igualado en todas las series');
+    triggerHaptic('light');
   };
 
   const addWarmupSets = (exIdx: number, workingWeight: number) => {
@@ -427,6 +462,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
     setSaving(true);
     try {
       await upsertSession(session);
+      triggerHaptic('success');
       if (!isEditingExisting) {
         setDraftSession(null);
       }
@@ -1006,6 +1042,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            triggerHaptic('light');
                             const sec = ex.unilateral
                               ? firstWork?.secondsLeft ??
                                 firstWork?.seconds ??
@@ -1034,13 +1071,14 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                       {slotRestSeconds !== undefined && slotRestSeconds > 0 && (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            triggerHaptic('light');
                             setTimerTrigger({
                               seconds: slotRestSeconds,
                               label: `Descanso · ${ex.exerciseName}`,
                               token: Date.now(),
-                            })
-                          }
+                            });
+                          }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                         >
                           <Timer className="h-3 w-3 text-indigo-600" />
@@ -1128,15 +1166,20 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                         <div
                           key={s.id}
                           className={`grid grid-cols-[30px_minmax(64px,0.9fr)_minmax(56px,0.85fr)_minmax(66px,1.05fr)_52px_26px] items-center gap-1 rounded-xl px-0.5 py-1 sm:gap-1.5 ${
-                            s.warmup ? 'bg-amber-50/70' : ''
+                            s.warmup
+                              ? 'bg-amber-50/70'
+                              : justCompletedSet?.id === s.id
+                              ? 'animate-row-flash'
+                              : ''
                           }`}
                         >
                           <button
                             type="button"
                             title="Toca para marcar/desmarcar calentamiento (W)"
-                            onClick={() =>
-                              updateSet(exIdx, setIdx, { warmup: !s.warmup })
-                            }
+                            onClick={() => {
+                              triggerHaptic('selection');
+                              updateSet(exIdx, setIdx, { warmup: !s.warmup });
+                            }}
                             className={`tabular-nums flex h-10 w-[30px] items-center justify-center rounded-xl border text-xs font-bold transition ${
                               s.warmup
                                 ? 'border-amber-300 bg-amber-100 text-amber-800'
@@ -1166,6 +1209,7 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                                 secondsRight: prevMatch.secondsRight,
                                 rpe: prevMatch.rpe,
                               });
+                              flashSet(s.id, 'light');
                             }}
                             className={`tabular-nums h-10 truncate rounded-xl px-1 text-center text-[11px] font-medium transition ${
                               prevMatch
@@ -1246,11 +1290,12 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
                           )}
 
                           <button
+                            key={`${s.id}-rpe-${justCompletedSet?.id === s.id ? justCompletedSet.seq : 0}`}
                             type="button"
                             onClick={() => setRpeTarget({ exIdx, setIdx })}
-                            className={`tabular-nums h-10 w-full rounded-xl border text-xs font-bold transition ${rpeBadgeClass(
-                              s.rpe
-                            )}`}
+                            className={`tabular-nums h-10 w-full rounded-xl border text-xs font-bold transition ${
+                              justCompletedSet?.id === s.id ? 'animate-set-pop ' : ''
+                            }${rpeBadgeClass(s.rpe)}`}
                           >
                             {s.rpe !== undefined ? `@${s.rpe}` : 'RPE'}
                           </button>
@@ -1364,7 +1409,16 @@ export const WorkoutEditor: React.FC<WorkoutEditorProps> = ({
       {rpeTarget !== null && (
         <RpePickerModal
           value={activeRpeSet?.rpe}
-          onSelect={(rpe) => updateSet(rpeTarget.exIdx, rpeTarget.setIdx, { rpe })}
+          onSelect={(rpe) => {
+            const targetSet =
+              session.exercises[rpeTarget.exIdx]?.sets[rpeTarget.setIdx];
+            updateSet(rpeTarget.exIdx, rpeTarget.setIdx, { rpe });
+            if (rpe !== undefined && targetSet) {
+              flashSet(targetSet.id, 'medium');
+            } else {
+              triggerHaptic('selection');
+            }
+          }}
           onClose={() => setRpeTarget(null)}
         />
       )}

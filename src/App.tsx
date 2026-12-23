@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarDays,
   Dumbbell,
@@ -19,6 +19,7 @@ import { WorkoutSummaryModal } from './components/WorkoutSummaryModal';
 import { buildAiSummaryMarkdown } from './store/analytics';
 import { copyTextToClipboard } from './utils/clipboard';
 import { applyPwaUpdate, subscribePwaUpdate } from './utils/pwaUpdate';
+import { triggerHaptic } from './utils/haptics';
 
 type MainTab = 'today' | 'history' | 'progress' | 'settings';
 
@@ -38,7 +39,9 @@ const AppShell: React.FC = () => {
     setDraftSession,
     toast,
     showToast,
+    dismissToast,
   } = useApp();
+  const toastTouchYRef = useRef<number | null>(null);
   const [tab, setTab] = useState<MainTab>('today');
   const [settingsSubTab, setSettingsSubTab] = useState<'program' | 'exercises' | 'sync'>(
     'program'
@@ -234,7 +237,27 @@ const AppShell: React.FC = () => {
       {/* Toast */}
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4 md:left-64">
-          <div className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg">
+          <div
+            role="status"
+            onClick={() => {
+              triggerHaptic('selection');
+              dismissToast();
+            }}
+            onTouchStart={(e) => {
+              toastTouchYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startY = toastTouchYRef.current;
+              const endY = e.changedTouches[0]?.clientY ?? null;
+              toastTouchYRef.current = null;
+              if (startY !== null && endY !== null && endY - startY < -18) {
+                triggerHaptic('selection');
+                dismissToast();
+              }
+            }}
+            title="Pulsa o desliza hacia arriba para cerrar"
+            className="animate-toast-in pointer-events-auto cursor-pointer select-none rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg"
+          >
             {toast}
           </div>
         </div>

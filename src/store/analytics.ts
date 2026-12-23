@@ -853,3 +853,265 @@ export function computeBudoRecoveryTimeline(
 
   return Array.from(byDate.values());
 }
+
+export interface YearRecapStats {
+  year: number;
+  totalSessions: number;
+  gymSessions: number;
+  kendoSessions: number;
+  rehabSessions: number;
+  totalEffectiveSets: number;
+  totalTonnageKg: number;
+  totalMinutes: number;
+  estimatedTimeSessions: number;
+  activeWeeks: number;
+  longestStreakWeeks: number;
+  prCount: number;
+  avgRpe: number | null;
+  favoriteWeekday: { label: string; count: number } | null;
+  topExercises: {
+    exerciseId: string;
+    name: string;
+    sessionsCount: number;
+    effectiveSets: number;
+  }[];
+  topMuscleGroups: { group: MuscleGroup; label: string; sets: number }[];
+  monthlyCounts: number[];
+  footPain: {
+    count: number;
+    avg: number;
+    min: number;
+    max: number;
+    firstAvg: number | null;
+    recentAvg: number | null;
+  } | null;
+}
+
+const WEEKDAY_LABELS = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+];
+
+function ymdToUtcDayNumber(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
+export function getAvailableRecapYears(sessions: WorkoutSession[]): number[] {
+  const years = new Set<number>();
+  for (const s of sessions) {
+    const y = Number(s.date.slice(0, 4));
+    if (Number.isInteger(y) && y > 1900) {
+      years.add(y);
+    }
+  }
+  return Array.from(years).sort((a, b) => b - a);
+}
+
+export function computeYearRecap(
+  sessions: WorkoutSession[],
+  exercises: Exercise[],
+  year: number
+): YearRecapStats {
+  const prefix = `${year}-`;
+  const yearSessions = sessions
+    .filter((s) => s.date.startsWith(prefix))
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+
+  const { prCountBySession } = computePRMap(sessions);
+  const exMap = new Map(exercises.map((e) => [e.id, e]));
+
+  let gymSessions = 0;
+  let kendoSessions = 0;
+  let rehabSessions = 0;
+  let totalEffectiveSets = 0;
+  let totalTonnageKg = 0;
+  let totalMinutes = 0;
+  let estimatedTimeSessions = 0;
+  let prCount = 0;
+
+  const rpes: number[] = [];
+  const weekdayCounts = new Array<number>(7).fill(0);
+  const monthlyCounts = new Array<number>(12).fill(0);
+  const activeWeekMondays = new Set<string>();
+  const exerciseAgg = new Map<
+    string,
+    { exerciseId: string; name: string; sessionsCount: number; effectiveSets: number }
+  >();
+  const muscleCounts = new Map<MuscleGroup, number>();
+  const footValues: number[] = [];
+
+  for (const s of yearSessions) {
+    const type = s.sessionType ?? 'gym';
+    const isGym = type === 'gym';
+    if (isGym) gymSessions += 1;
+    if (type === 'kendo' || s.kendoContext === 'today') kendoSessions += 1;
+    if (type === 'rehab') rehabSessions += 1;
+
+    prCount += prCountBySession[s.id] ?? 0;
+
+    const [sy, sm, sd] = s.date.split('-').map(Number);
+    if (sm >= 1 && sm <= 12) {
+      monthlyCounts[sm - 1] += 1;
+    }
+    const dt = new Date(sy, sm - 1, sd);
+    weekdayCounts[dt.getDay()] += 1;
+    const dayOffset = (dt.getDay() + 6) % 7; // Mon=0..Sun=6
+    activeWeekMondays.add(toLocalYmd(new Date(sy, sm - 1, sd - dayOffset)));
+
+    if (s.footPain !== undefined) {
+      footValues.push(s.footPain);
+    }
+
+    let sessionEffSets = 0;
+    if (isGym) {
+      const sesRpe = computeSessionAvgRpe(s);
+      if (sesRpe !== null) rpes.push(sesRpe);
+
+      const seenInSession = new Set<string>();
+      for (const ex of s.exercises) {
+        const workSets = ex.sets.filter((st) => !st.warmup);
+        const effCount = workSets.length;
+        sessionEffSets += effCount;
+        totalEffectiveSets += effCount;
+
+        if (ex.trackingType !== 'time') {
+          for (const st of workSets) {
+            if (st.weight <= 0) continue;
+            const wKg = convertWeight(st.weight, ex.unit, 'kg');
+            const repsSum = ex.unilateral
+              ? (st.repsLeft ?? 0) + (st.repsRight ?? 0)
+              : st.reps ?? 0;
+            totalTonnageKg += wKg * repsSum;
+          }
+        }
+
+        const existing = exerciseAgg.get(ex.exerciseId);
+        if (existing) {
+          existing.effectiveSets += effCount;
+          if (!seenInSession.has(ex.exerciseId)) {
+            existing.sessionsCount += 1;
+          }
+        } else {
+          exerciseAgg.set(ex.exerciseId, {
+            exerciseId: ex.exerciseId,
+            name: ex.exerciseName,
+            sessionsCount: 1,
+            effectiveSets: effCount,
+          });
+        }
+        seenInSession.add(ex.exerciseId);
+
+        if (effCount > 0) {
+          const def = exMap.get(ex.exerciseId);
+          const group = inferMuscleGroup(
+            def ?? { id: ex.exerciseId, name: ex.exerciseName }
+          );
+          muscleCounts.set(group, (muscleCounts.get(group) ?? 0) + effCount);
+        }
+      }
+    }
+
+    if (s.durationSeconds && s.durationSeconds > 0) {
+      totalMinutes += Math.round(s.durationSeconds / 60);
+    } else if (isGym && sessionEffSets > 0) {
+      totalMinutes += Math.round(sessionEffSets * 2.5);
+      estimatedTimeSessions += 1;
+    }
+  }
+
+  const sortedMondays = Array.from(activeWeekMondays).sort();
+  let longestStreakWeeks = 0;
+  let currentStreak = 0;
+  let prevDayNum: number | null = null;
+  for (const mon of sortedMondays) {
+    const dayNum = ymdToUtcDayNumber(mon);
+    if (prevDayNum !== null && dayNum - prevDayNum === 7) {
+      currentStreak += 1;
+    } else {
+      currentStreak = 1;
+    }
+    if (currentStreak > longestStreakWeeks) {
+      longestStreakWeeks = currentStreak;
+    }
+    prevDayNum = dayNum;
+  }
+
+  let favoriteWeekday: YearRecapStats['favoriteWeekday'] = null;
+  for (let i = 0; i < 7; i += 1) {
+    if (weekdayCounts[i] > 0 && (!favoriteWeekday || weekdayCounts[i] > favoriteWeekday.count)) {
+      favoriteWeekday = { label: WEEKDAY_LABELS[i], count: weekdayCounts[i] };
+    }
+  }
+
+  const avgRpe =
+    rpes.length > 0
+      ? Math.round((rpes.reduce((a, b) => a + b, 0) / rpes.length) * 10) / 10
+      : null;
+
+  const topExercises = Array.from(exerciseAgg.values())
+    .sort((a, b) => {
+      if (b.sessionsCount !== a.sessionsCount) return b.sessionsCount - a.sessionsCount;
+      return b.effectiveSets - a.effectiveSets;
+    })
+    .slice(0, 3);
+
+  const topMuscleGroups = Array.from(muscleCounts.entries())
+    .map(([group, sets]) => ({
+      group,
+      label: getMuscleGroupLabel(group),
+      sets,
+    }))
+    .sort((a, b) => b.sets - a.sets)
+    .slice(0, 3);
+
+  let footPain: YearRecapStats['footPain'] = null;
+  if (footValues.length > 0) {
+    const count = footValues.length;
+    const avg =
+      Math.round((footValues.reduce((a, b) => a + b, 0) / count) * 10) / 10;
+    const min = Math.min(...footValues);
+    const max = Math.max(...footValues);
+    let firstAvg: number | null = null;
+    let recentAvg: number | null = null;
+    if (count >= 4) {
+      const span = Math.min(5, Math.floor(count / 2));
+      const firstSlice = footValues.slice(0, span);
+      const recentSlice = footValues.slice(-span);
+      firstAvg =
+        Math.round((firstSlice.reduce((a, b) => a + b, 0) / span) * 10) / 10;
+      recentAvg =
+        Math.round((recentSlice.reduce((a, b) => a + b, 0) / span) * 10) / 10;
+    }
+    footPain = { count, avg, min, max, firstAvg, recentAvg };
+  }
+
+  return {
+    year,
+    totalSessions: yearSessions.length,
+    gymSessions,
+    kendoSessions,
+    rehabSessions,
+    totalEffectiveSets,
+    totalTonnageKg: Math.round(totalTonnageKg),
+    totalMinutes,
+    estimatedTimeSessions,
+    activeWeeks: sortedMondays.length,
+    longestStreakWeeks,
+    prCount,
+    avgRpe,
+    favoriteWeekday,
+    topExercises,
+    topMuscleGroups,
+    monthlyCounts,
+    footPain,
+  };
+}

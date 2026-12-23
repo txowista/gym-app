@@ -42,6 +42,7 @@ import {
 import { findCatalogExercise, splitUserAndCatalogExercises } from '../data/exerciseCatalog';
 import { APP_VERSION } from '../version';
 import { checkForPwaUpdate } from '../utils/pwaUpdate';
+import { isHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../utils/haptics';
 
 type SubTab = 'program' | 'exercises' | 'sync';
 
@@ -98,6 +99,7 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [hapticsOn, setHapticsOn] = useState<boolean>(() => isHapticsEnabled());
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -913,6 +915,35 @@ export const ProgramAndSettingsView: React.FC<{ initialSubTab?: SubTab }> = ({
                 Restaurar datos iniciales de Liftosaur
               </button>
             )}
+          </section>
+
+          <section className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                Respuesta táctil (vibración)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Feedback breve al confirmar series, temporizador y acciones
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hapticsOn}
+              onClick={() => {
+                const next = !hapticsOn;
+                setHapticsOn(next);
+                setHapticsEnabled(next);
+                if (next) triggerHaptic('selection');
+              }}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                hapticsOn
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {hapticsOn ? 'Activa' : 'Desactivada'}
+            </button>
           </section>
 
           <section className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">

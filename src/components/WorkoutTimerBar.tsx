@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Pause, Play, Timer, X } from 'lucide-react';
+import { isHapticsEnabled, triggerHaptic } from '../utils/haptics';
 
 export interface TimerTrigger {
   seconds: number;
@@ -9,7 +10,11 @@ export interface TimerTrigger {
 
 function playFinishCue() {
   try {
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    if (
+      isHapticsEnabled() &&
+      typeof navigator !== 'undefined' &&
+      'vibrate' in navigator
+    ) {
       navigator.vibrate([140, 70, 140]);
     }
   } catch {
@@ -111,7 +116,10 @@ export const WorkoutTimerBar: React.FC<{
             <button
               key={sec}
               type="button"
-              onClick={() => startTimer(sec, 'Descanso')}
+              onClick={() => {
+                triggerHaptic('light');
+                startTimer(sec, 'Descanso');
+              }}
               className="tabular-nums rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
             >
               {sec}s
@@ -152,7 +160,10 @@ export const WorkoutTimerBar: React.FC<{
             <>
               <button
                 type="button"
-                onClick={() => setRemaining((r) => Math.max(5, r - 15))}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setRemaining((r) => Math.max(5, r - 15));
+                }}
                 className="tabular-nums rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
               >
                 -15s
@@ -160,6 +171,7 @@ export const WorkoutTimerBar: React.FC<{
               <button
                 type="button"
                 onClick={() => {
+                  triggerHaptic('selection');
                   setTotal((t) => t + 15);
                   setRemaining((r) => r + 15);
                 }}
@@ -170,7 +182,10 @@ export const WorkoutTimerBar: React.FC<{
               <button
                 type="button"
                 aria-label={running ? 'Pausar' : 'Reanudar'}
-                onClick={() => setRunning((r) => !r)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setRunning((r) => !r);
+                }}
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
               >
                 {running ? (

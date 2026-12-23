@@ -51,6 +51,7 @@ interface AppContextValue {
   draftSession: WorkoutSession | null;
   toast: string | null;
   showToast: (msg: string) => void;
+  dismissToast: () => void;
   setDraftSession: (draft: WorkoutSession | null) => void;
   upsertSession: (session: WorkoutSession) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
@@ -116,6 +117,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
   }, []);
 
   useEffect(() => {
@@ -499,6 +504,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         draftSession,
         toast,
         showToast,
+        dismissToast,
         setDraftSession,
         upsertSession,
         deleteSession,
